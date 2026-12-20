@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "tw",
+  "locale": "zh-TW",
+  "currency": "TWD",
+  "bounds": [
+    118,
+    21.8,
+    122.1,
+    26.5
+  ],
+  "status": "development",
+  "systems": [
+    "hsr",
+    "intercity",
+    "commuter",
+    "metro",
+    "light-rail",
+    "airport",
+    "heritage",
+    "freight"
+  ],
+  "datasets": {
+    "stations": "pending",
+    "tracks": "pending",
+    "terrain": "pending",
+    "population": "pending"
+  },
+  "attribution": []
+}
