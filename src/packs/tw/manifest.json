@@ -21,10 +21,19 @@
     "freight"
   ],
   "datasets": {
-    "stations": "pending",
-    "tracks": "pending",
-    "terrain": "pending",
-    "population": "pending"
+    "stations": "services.json",
+    "tracks": "rail.txt",
+    "terrain": "relief.txt",
+    "population": "pending",
+    "administrative": "boundary.txt",
+    "roads": "road.txt",
+    "rivers": "river.txt",
+    "places": "places.txt"
   },
-  "attribution": []
+  "attribution": [
+    "OpenStreetMap contributors / Geofabrik 2026-12-19 ODbL",
+    "g0v twgeojson CC0",
+    "melixyen rocptx MIT",
+    "AWS Terrain Tiles / Mapzen"
+  ]
 }
