@@ -6,7 +6,7 @@ export function buildNetwork(pack) {
  for(let i=1;i<service.stops.length;i++){
  const a=service.stops[i-1],b=service.stops[i];
  if(!stations.has(a)||!stations.has(b)||a===b)throw Error("Invalid segment");
- const km=distance(stations.get(a),stations.get(b));
+ const km=service.distances?.[i-1]??distance(stations.get(a),stations.get(b));
  const edge={service:service.id,minutes:km/service.speed*60+(service.dwell??1),wait:service.headway/2,km};
  adjacency.get(a).push({...edge,to:b});if(service.bidirectional!==false)adjacency.get(b).push({...edge,to:a});
  }}
@@ -21,3 +21,4 @@ export function route(network,from,to,transferMinutes=5){
  for(const e of network.adjacency.get(n.s)){const change=n.l!==e.service,c=n.c+e.minutes+(change?e.wait+(n.l===null?0:transferMinutes):0),next=key(e.to,e.service);if(c<(best.get(next)??Infinity)){best.set(next,c);prev.set(next,{parent:k,edge:{...e,from:n.s}});queue.push({s:e.to,l:e.service,c});}}
  }return null;
 }
+
