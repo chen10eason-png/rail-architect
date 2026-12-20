@@ -288,3 +288,67 @@ select {
 #panel input {
   min-width: 0;
 }
+nav {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+nav button {
+  padding: 4px;
+  font-size: 14px;
+}
+.clockbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 9px;
+  font-size: 14px;
+}
+.clockbar b {
+  font-size: 20px;
+  color: #ffdf9b;
+  font-variant-numeric: tabular-nums;
+}
+.clockbar label {
+  margin-left: auto;
+}
+.clockbar input,
+.clockbar select {
+  min-height: 36px;
+  padding: 5px;
+}
+.pairs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+#schedule label {
+  display: block;
+  font-size: 13px;
+  min-width: 0;
+}
+#schedule input:not([type="checkbox"]),
+#schedule select {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+#schedule summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+#schedule button.full {
+  background: #237258;
+  margin: 10px 0;
+}
+#stops {
+  max-height: 180px;
+  overflow: auto;
+}
+#stops label {
+  padding: 6px;
+}
+#msg {
+  color: #ffdc91;
+}
+#times {
+  font-size: 13px;
+}
