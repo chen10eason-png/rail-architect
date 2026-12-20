@@ -1,5 +1,6 @@
-const key = "rail-architect-geo-6a",
+const key = "rail-architect-dispatch-7a",
   files = [
+    "./src/core/dispatch.mjs",
     "./src/core/construction.mjs",
     "./sources.html",
     "./src/geography.mjs",
