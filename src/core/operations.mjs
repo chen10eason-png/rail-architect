@@ -35,7 +35,8 @@ export function evaluate(pack, trips, hours = 18) {
       const s = pack.services.find((s) => s.id === e.service),
         k = e.service + "|" + e.from + "|" + e.to,
         used = loads.get(k) || 0,
-        cap = Math.floor((hours * 60) / s.headway) * s.capacity;
+        cap =
+          (s.departures ?? Math.floor((hours * 60) / s.headway)) * s.capacity;
       available = Math.min(available, Math.max(0, cap - used));
     }
     if (cargo) {
@@ -57,7 +58,9 @@ export function evaluate(pack, trips, hours = 18) {
       a.revenue += available * e.km * s.fare;
       a.peak = Math.max(
         a.peak,
-        load / (Math.floor((hours * 60) / s.headway) * s.capacity || 1),
+        load /
+          ((s.departures ?? Math.floor((hours * 60) / s.headway)) *
+            s.capacity || 1),
       );
     }
   }
@@ -73,7 +76,12 @@ export function evaluate(pack, trips, hours = 18) {
             distance(stations.get(s.stops[i]), stations.get(b))),
         0,
       );
-    a.cost = a.km * s.cost * 10 * Math.floor((hours * 60) / s.headway) * 2;
+    a.cost =
+      a.km *
+      s.cost *
+      10 *
+      (s.departures ?? Math.floor((hours * 60) / s.headway)) *
+      2;
   }
   const total = Object.values(stats).reduce(
     (a, b) => ({ revenue: a.revenue + b.revenue, cost: a.cost + b.cost }),
