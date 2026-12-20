@@ -8,7 +8,7 @@ export function evaluate(pack, trips, hours=18){
  for(const e of r.legs){const s=pack.services.find(s=>s.id===e.service),k=e.service+'|'+e.from+'|'+e.to,load=(loads.get(k)||0)+available;loads.set(k,load);const a=stats[e.service];if(prev!==e.service)a.boardings+=available;prev=e.service;a.revenue+=available*e.km*s.fare;a.peak=Math.max(a.peak,load/(Math.floor(hours*60/s.headway)*s.capacity||1));}
  }
  const stations=new Map(pack.stations.map(s=>[s.id,s]));
- for(const s of pack.services){const a=stats[s.id];a.km=s.stops.slice(1).reduce((n,b,i)=>n+distance(stations.get(s.stops[i]),stations.get(b)),0);a.cost=a.km*s.cost*10*Math.floor(hours*60/s.headway)*2;}
+ for(const s of pack.services){const a=stats[s.id];a.km=s.stops.slice(1).reduce((n,b,i)=>n+(s.distances?.[i]??distance(stations.get(s.stops[i]),stations.get(b))),0);a.cost=a.km*s.cost*10*Math.floor(hours*60/s.headway)*2;}
  const total=Object.values(stats).reduce((a,b)=>({revenue:a.revenue+b.revenue,cost:a.cost+b.cost}),{revenue:0,cost:0});
  return {served,unserved,freightServed,freightUnserved,average:served?minutes/served:0,...total,stats};
 }
