@@ -1,33 +1,840 @@
-import {initial,paint} from './geography.mjs';
-import {buildNetwork,route} from './core/network.mjs';
-import {evaluate,sampleTrips} from './core/operations.mjs';
-const $=id=>document.getElementById(id),fmt=n=>Math.round(n).toLocaleString('zh-TW'),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let pack=structuredClone(initial),tab='routes',filter='all',selected=[],building=false,mode='route',zoom=1,ox=0,oy=0,stats,highlight=[],tick=0;
-try{const x=JSON.parse(localStorage.getItem('rail-architect:tw:geo1')||'null');if(x?.id===initial.id&&Array.isArray(x.services)){buildNetwork(x);pack=x;}}catch{}
-const canvas=$('map'),ctx=canvas.getContext('2d'),pointers=new Map();let moved=false;
-function status(t){$('status').textContent=t;}
-function compute(){stats=evaluate(pack,sampleTrips(pack));$('kpis').innerHTML=[['每日模擬運量',fmt(stats.served)+' 人'],['未服務需求',fmt(stats.unserved)+' 人'],['平均旅程',fmt(stats.average)+' 分'],['每日貨運',fmt(stats.freightServed)+' 噸'],['每日營運損益','NT$ '+fmt(stats.revenue-stats.cost)]].map(([a,b])=>'<div class="metric"><small>'+a+'</small><b>'+b+'</b></div>').join('');}
-function projection(){let w=canvas.clientWidth,h=canvas.clientHeight,[west,south,east,north]=pack.bounds,cx=(west+east)/2,cy=(south+north)/2,scale=Math.min(w/(east-west+.3),h/(north-south+.3))*zoom;return{w,h,scale,xy:(lon,lat)=>[w/2+(lon-cx)*scale+ox,h/2-(lat-cy)*scale+oy],inverse:(x,y)=>[cx+(x-w/2-ox)/scale,cy-(y-h/2-oy)/scale]};}
-function draw(){const p=projection(),dpr=devicePixelRatio||1;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,p.w,p.h);ctx.fillStyle='#203e43';ctx.fillRect(0,0,p.w,p.h);paint(ctx,p,zoom,$('layer').value);
- const stations=new Map(pack.stations.map(s=>[s.id,s]));
- for(const l of pack.services){if(filter!=='all'&&l.type!==filter)continue;const coords=l.stops.map(id=>stations.get(id)).filter(Boolean).map(s=>p.xy(s.lon,s.lat));ctx.beginPath();coords.forEach((a,i)=>i?ctx.lineTo(...a):ctx.moveTo(...a));ctx.strokeStyle=l.color;ctx.lineWidth=zoom>2?3:2;ctx.globalAlpha=$('layer').value==='tracks'?.08:.78;if(l.type==='freight')ctx.setLineDash([5,4]);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;if(coords.length>1&&zoom>2&&$('layer').value!=='tracks'){const z=(tick/350+l.id.length*.17)% (coords.length-1),i=Math.floor(z),a=coords[i],b=coords[i+1];ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(a[0]+(b[0]-a[0])*(z-i),a[1]+(b[1]-a[1])*(z-i),3,0,7);ctx.fill();}}
- const active=new Set(pack.services.filter(l=>filter==='all'||l.type===filter).flatMap(l=>l.stops));for(const s of pack.stations){if(!active.has(s.id)&&!selected.includes(s.id)&&filter!=='all')continue;const [x,y]=p.xy(s.lon,s.lat);if(x<0||x>p.w||y<0||y>p.h)continue;const hi=selected.includes(s.id)||highlight.includes(s.id);if(!hi&&zoom<3&&s.demand<95&&filter==='all')continue;ctx.beginPath();ctx.arc(x,y,hi?6:zoom>2?3.5:2.5,0,7);ctx.fillStyle=hi?'#ffe58a':'#e4f3e7';ctx.fill();if(hi||zoom>10||s.demand>=150){ctx.font='11px system-ui';ctx.fillStyle='#f1f6e9';ctx.shadowColor='#102323';ctx.shadowBlur=3;ctx.fillText(s.display||s.name,x+5,y-5);ctx.shadowBlur=0;}}
+import { history, curve, plan, works, sites } from "./core/construction.mjs";
+import { initial, paint } from "./geography.mjs";
+import { buildNetwork, route } from "./core/network.mjs";
+import { evaluate, sampleTrips } from "./core/operations.mjs";
+const $ = (id) => document.getElementById(id),
+  fmt = (n) => Math.round(n).toLocaleString("zh-TW"),
+  esc = (s) =>
+    String(s).replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    );
+let pack = structuredClone(initial),
+  tab = "routes",
+  filter = "all",
+  selected = [],
+  building = false,
+  mode = "route",
+  zoom = 1,
+  ox = 0,
+  oy = 0,
+  stats,
+  highlight = [],
+  tick = 0;
+try {
+  const x = JSON.parse(
+    localStorage.getItem("rail-architect:tw:geo1") || "null",
+  );
+  if (x?.id === initial.id && Array.isArray(x.services)) {
+    buildNetwork(x);
+    pack = x;
+  }
+} catch {}
+const canvas = $("map"),
+  ctx = canvas.getContext("2d"),
+  pointers = new Map();
+let moved = false;
+function status(t) {
+  $("status").textContent = t;
 }
-new ResizeObserver(()=>{const d=devicePixelRatio||1;canvas.width=canvas.clientWidth*d;canvas.height=canvas.clientHeight*d;draw()}).observe(canvas);
-setInterval(()=>{if(!document.hidden){tick++;draw()}},100);
-function z(f,x=canvas.clientWidth/2,y=canvas.clientHeight/2){const old=zoom;zoom=Math.max(.7,Math.min(120,zoom*f));const r=zoom/old;ox=(ox+canvas.clientWidth/2-x)*r+x-canvas.clientWidth/2;oy=(oy+canvas.clientHeight/2-y)*r+y-canvas.clientHeight/2;draw();}
-$('zin').onclick=()=>z(1.5);$('zout').onclick=()=>z(1/1.5);$('resetview').onclick=()=>{zoom=1;ox=oy=0;$('focus').selectedIndex=0;draw()};canvas.addEventListener('wheel',e=>{e.preventDefault();z(e.deltaY<0?1.15:.87,e.offsetX,e.offsetY)},{passive:false});
-canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);if(!pointers.size)moved=false;pointers.set(e.pointerId,[e.offsetX,e.offsetY]);if(pointers.size>1)moved=true};
-canvas.onpointermove=e=>{if(!pointers.has(e.pointerId))return;const a=pointers.get(e.pointerId),b=[e.offsetX,e.offsetY];if(pointers.size===2){const c=[...pointers.entries()].find(([id])=>id!==e.pointerId)[1];const d=Math.hypot(a[0]-c[0],a[1]-c[1]);if(d>3)z(Math.hypot(b[0]-c[0],b[1]-c[1])/d,(b[0]+c[0])/2,(b[1]+c[1])/2);}else{ox+=b[0]-a[0];oy+=b[1]-a[1];if(Math.hypot(b[0]-a[0],b[1]-a[1])>1)moved=true;}pointers.set(e.pointerId,b)};
-canvas.onpointercancel=e=>{pointers.delete(e.pointerId);moved=true};canvas.onpointerup=e=>{pointers.delete(e.pointerId);if(moved)return;const p=projection();let best=null,dist=16;for(const s of pack.stations){if(filter!=='all'&&!pack.services.some(l=>l.type===filter&&l.stops.includes(s.id)))continue;const [x,y]=p.xy(s.lon,s.lat),d=Math.hypot(x-e.offsetX,y-e.offsetY);if(d<dist){best=s;dist=d}}if(building&&mode==='station'&&!best){const [lon,lat]=p.inverse(e.offsetX,e.offsetY);const name=$('stationName')?.value.trim();if(!name){status('請先輸入車站名稱');return;}best={id:pack.id+':user:'+crypto.randomUUID(),name,lat,lon,demand:40};pack.stations.push(best);compute();status('已建立 '+name);render();}else if(best){if(building&&mode==='route'){if(selected.at(-1)!==best.id)selected.push(best.id);render();}status((best.display||best.name)+' · '+best.lat.toFixed(4)+', '+best.lon.toFixed(4));}draw();};
-function render(){const panel=$('panel');const opts=pack.stations.map(s=>'<option value="'+esc(s.id)+'">'+esc(s.display||s.name)+'</option>').join(''),types=Object.entries(pack.types).map(([id,t])=>'<option value="'+esc(id)+'">'+esc(t.label)+'</option>').join('');
- if(tab==='routes'){panel.innerHTML='<h2>鐵道服務</h2><div class="field"><select id="filter"><option value="all">全部運輸系統</option>'+types+'</select></div>'+pack.services.filter(s=>filter==='all'||s.type===filter).map(s=>'<div class="route"><div><i class="dot" style="background:'+esc(s.color)+'"></i>'+esc(s.name)+'</div><div class="row muted"><span>'+s.stops.length+' 站 · '+fmt(stats.stats[s.id].boardings)+(s.type==='freight'?' 噸':' 人次')+'</span><label>班距 <input data-service="'+esc(s.id)+'" type="number" min="2" max="240" value="'+s.headway+'" style="width:64px"> 分</label></div></div>').join('');$('filter').value=filter;$('filter').onchange=e=>{filter=e.target.value;render();draw()};panel.querySelectorAll('[data-service]').forEach(i=>i.onchange=()=>{const n=Number(i.value);if(n>=2&&n<=240){pack.services.find(s=>s.id===i.dataset.service).headway=n;compute();render()}else{status('班距須為 2 至 240 分鐘');render()}});}
- if(tab==='build'){panel.innerHTML='<h2>自由建設</h2><div class="row"><button id="routeMode">新增路線</button><button id="stationMode">新增車站</button></div>'+(mode==='station'?'<p>輸入站名後點選地圖空白處。</p><input id="stationName" placeholder="新車站名稱" maxlength="30" class="full">':'<p>依序點選站點，建立行車服務。</p><div class="field"><input id="lineName" placeholder="自訂路線名稱" maxlength="40"><select id="lineType">'+types+'</select></div><p>'+selected.map(id=>esc(pack.stations.find(s=>s.id===id)?.name)).join(' → ')+'</p><div class="row"><button id="undo">撤回站點</button><button id="finish" '+(selected.length<2?'disabled':'')+'>建立路線</button></div>');$('routeMode').onclick=()=>{mode='route';building=true;render()};$('stationMode').onclick=()=>{mode='station';building=true;render()};if(mode==='route'){const name=$('lineName'),type=$('lineType');name.value=draftName;type.value=draftType;name.oninput=()=>draftName=name.value;type.onchange=()=>draftType=type.value;$('undo').onclick=()=>{selected.pop();render()};$('finish').onclick=()=>{if(new Set(selected).size<2)return;const t=pack.types[type.value];pack.services.push({id:pack.id+':user:'+crypto.randomUUID(),name:name.value.trim()||'自訂路線',type:type.value,...t,stops:[...selected]});selected=[];draftName='';compute();render();status('路線已建立');};}}
- if(tab==='journey'){panel.innerHTML='<h2>旅程試算</h2><div class="field"><label>起站</label><select id="from">'+opts+'</select><label>終站</label><select id="to">'+opts+'</select><button id="find">尋找路線</button></div><div id="result"></div>';$('find').onclick=()=>{const r=route(buildNetwork({...pack,services:pack.services.filter(s=>s.type!=='freight')}),$('from').value,$('to').value);highlight=r?r.legs.flatMap(e=>[e.from,e.to]):[];$('result').innerHTML=r?'<b>預估 '+fmt(r.minutes)+' 分鐘</b><p>'+r.legs.map(e=>esc((s=>s.display||s.name)(pack.stations.find(s=>s.id===e.to)))+' · '+esc(pack.services.find(s=>s.id===e.service).name)).join('<br>')+'</p>':'目前無連通路線';};}
- if(tab==='settings'){panel.innerHTML='<h2>遊戲設定</h2><p>'+esc(pack.quality)+'</p><p>營運數値、需求與軌道距離均為示範估算。動畫非真實時刻表。</p><button id="sandbox" class="full">從零開始（清空路線）</button><button id="restore" class="full">重設示範路網</button><button id="export" class="full">匯出存檔</button><label class="field">匯入存檔<input type="file" id="import" accept="application/json"></label>';$('sandbox').onclick=()=>{if(confirm('清空目前路線？建議先匯出存檔。')){pack.services=[];compute();render()}};$('restore').onclick=()=>{if(confirm('重設示範路網？')){pack=structuredClone(initial);compute();render()}};$('export').onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(pack)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='rail-architect-tw.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};$('import').onchange=async e=>{try{const x=JSON.parse(await e.target.files[0].text());if(!Array.isArray(x.bounds)||x.bounds.length!==4||!x.bounds.every(Number.isFinite)||x.id!==initial.id||!Array.isArray(x.stations)||!Array.isArray(x.services)||!x.types||!Array.isArray(x.outline)||!x.services.every(s=>x.types[s.type]&&Number.isFinite(s.capacity)&&Number.isFinite(s.fare)&&Number.isFinite(s.cost)&&/^#[0-9a-f]{6}$/i.test(s.color)))throw Error();buildNetwork(x);evaluate(x,sampleTrips(x));selected=[];highlight=[];pack=x;compute();render();status('存檔已匯入')}catch{status('存檔無效')}};}
- draw();
+function compute() {
+  stats = evaluate(pack, sampleTrips(pack));
+  $("kpis").innerHTML = [
+    ["每日模擬運量", fmt(stats.served) + " 人"],
+    ["未服務需求", fmt(stats.unserved) + " 人"],
+    ["平均旅程", fmt(stats.average) + " 分"],
+    ["每日貨運", fmt(stats.freightServed) + " 噸"],
+    ["每日營運損益", "NT$ " + fmt(stats.revenue - stats.cost)],
+  ]
+    .map(
+      ([a, b]) =>
+        '<div class="metric"><small>' + a + "</small><b>" + b + "</b></div>",
+    )
+    .join("");
 }
-let draftName='',draftType='hsr';
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;if(tab==='build')filter='all';building=tab==='build';document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));render()});$('save').onclick=()=>{try{localStorage.setItem('rail-architect:tw:geo1',JSON.stringify(pack));status('已儲存至本機')}catch{status('儲存失敗，請匯出存檔')}};$('focus').onchange=e=>{const [lon,lat,k]=e.target.value.split(',').map(Number);zoom=k;ox=oy=0;const p=projection(),[x,y]=p.xy(lon,lat);ox=p.w/2-x;oy=p.h/2-y;draw()};
-$('layer').onchange=draw;
-compute();render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+function projection() {
+  let w = canvas.clientWidth,
+    h = canvas.clientHeight,
+    [west, south, east, north] = pack.bounds,
+    cx = (west + east) / 2,
+    cy = (south + north) / 2,
+    scale = Math.min(w / (east - west + 0.3), h / (north - south + 0.3)) * zoom;
+  return {
+    w,
+    h,
+    scale,
+    xy: (lon, lat) => [
+      w / 2 + (lon - cx) * scale + ox,
+      h / 2 - (lat - cy) * scale + oy,
+    ],
+    inverse: (x, y) => [
+      cx + (x - w / 2 - ox) / scale,
+      cy - (y - h / 2 - oy) / scale,
+    ],
+  };
+}
+function draw() {
+  const p = projection(),
+    dpr = devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, p.w, p.h);
+  ctx.fillStyle = "#203e43";
+  ctx.fillRect(0, 0, p.w, p.h);
+  paint(ctx, p, zoom, $("layer").value);
+  const stations = new Map(pack.stations.map((s) => [s.id, s]));
+  for (const l of pack.services) {
+    if (filter !== "all" && l.type !== filter) continue;
+    const coords = l.stops
+      .flatMap((id, i) =>
+        i
+          ? curve(
+              stations.get(l.stops[i - 1]),
+              stations.get(id),
+              l.pieces?.[i - 1]?.handle,
+            ).slice(1)
+          : [stations.get(id)],
+      )
+      .map((s) => p.xy(s.lon, s.lat));
+    ctx.beginPath();
+    coords.forEach((a, i) => (i ? ctx.lineTo(...a) : ctx.moveTo(...a)));
+    ctx.strokeStyle = l.color;
+    ctx.lineWidth = zoom > 2 ? 3 : 2;
+    ctx.globalAlpha = $("layer").value === "tracks" ? 0.08 : 0.78;
+    if (l.type === "freight") ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    if (coords.length > 1 && zoom > 2 && $("layer").value !== "tracks") {
+      const z = (tick / 350 + l.id.length * 0.17) % (coords.length - 1),
+        i = Math.floor(z),
+        a = coords[i],
+        b = coords[i + 1];
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(
+        a[0] + (b[0] - a[0]) * (z - i),
+        a[1] + (b[1] - a[1]) * (z - i),
+        3,
+        0,
+        7,
+      );
+      ctx.fill();
+    }
+  }
+  const active = new Set(
+    pack.services
+      .filter((l) => filter === "all" || l.type === filter)
+      .flatMap((l) => l.stops),
+  );
+  for (const s of pack.stations) {
+    if (!active.has(s.id) && !selected.includes(s.id) && filter !== "all")
+      continue;
+    const [x, y] = p.xy(s.lon, s.lat);
+    if (x < 0 || x > p.w || y < 0 || y > p.h) continue;
+    const hi = selected.includes(s.id) || highlight.includes(s.id);
+    if (
+      !building &&
+      !s.site &&
+      !hi &&
+      zoom < 3 &&
+      s.demand < 95 &&
+      filter === "all"
+    )
+      continue;
+    ctx.beginPath();
+    ctx.arc(x, y, hi ? 6 : zoom > 2 ? 3.5 : 2.5, 0, 7);
+    ctx.fillStyle = s.site ? "#ffc668" : hi ? "#ffe58a" : "#e4f3e7";
+    ctx.fill();
+    if (s.site || hi || zoom > 10 || s.demand >= 150) {
+      ctx.font = "11px system-ui";
+      ctx.fillStyle = "#f1f6e9";
+      ctx.shadowColor = "#102323";
+      ctx.shadowBlur = 3;
+      ctx.fillText(s.display || s.name, x + 5, y - 5);
+      ctx.shadowBlur = 0;
+    }
+  }
+  if (building) overlay(p);
+}
+new ResizeObserver(() => {
+  const d = devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * d;
+  canvas.height = canvas.clientHeight * d;
+  draw();
+}).observe(canvas);
+setInterval(() => {
+  if (!document.hidden) {
+    tick++;
+    draw();
+  }
+}, 100);
+function z(f, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+  const old = zoom;
+  zoom = Math.max(0.7, Math.min(120, zoom * f));
+  const r = zoom / old;
+  ox = (ox + canvas.clientWidth / 2 - x) * r + x - canvas.clientWidth / 2;
+  oy = (oy + canvas.clientHeight / 2 - y) * r + y - canvas.clientHeight / 2;
+  draw();
+}
+$("zin").onclick = () => z(1.5);
+$("zout").onclick = () => z(1 / 1.5);
+$("resetview").onclick = () => {
+  zoom = 1;
+  ox = oy = 0;
+  $("focus").selectedIndex = 0;
+  draw();
+};
+canvas.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    z(e.deltaY < 0 ? 1.15 : 0.87, e.offsetX, e.offsetY);
+  },
+  { passive: false },
+);
+canvas.onpointerdown = (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  if (!pointers.size) moved = false;
+  pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+  if (pointers.size > 1) {
+    moved = true;
+    drag = -1;
+  } else if (building && mode === "route") {
+    const p = projection();
+    drag = handles().findIndex((h) => {
+      if (!h) return false;
+      const [x, y] = p.xy(h.lon, h.lat);
+      return Math.hypot(x - e.offsetX, y - e.offsetY) < 13;
+    });
+  }
+};
+canvas.onpointermove = (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  if (drag >= 0) {
+    const [lon, lat] = projection().inverse(e.offsetX, e.offsetY);
+    parts[drag].handle = { lon, lat };
+    moved = true;
+    draw();
+    return;
+  }
+  const a = pointers.get(e.pointerId),
+    b = [e.offsetX, e.offsetY];
+  if (pointers.size === 2) {
+    const c = [...pointers.entries()].find(([id]) => id !== e.pointerId)[1];
+    const d = Math.hypot(a[0] - c[0], a[1] - c[1]);
+    if (d > 3)
+      z(
+        Math.hypot(b[0] - c[0], b[1] - c[1]) / d,
+        (b[0] + c[0]) / 2,
+        (b[1] + c[1]) / 2,
+      );
+  } else {
+    ox += b[0] - a[0];
+    oy += b[1] - a[1];
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1) moved = true;
+  }
+  pointers.set(e.pointerId, b);
+};
+canvas.onpointercancel = (e) => {
+  pointers.delete(e.pointerId);
+  drag = -1;
+  moved = true;
+};
+canvas.onpointerup = (e) => {
+  pointers.delete(e.pointerId);
+  if (drag >= 0) {
+    drag = -1;
+    render();
+    return;
+  }
+  if (moved) return;
+  const p = projection();
+  let best = null,
+    dist = building && mode === "site" ? 8 : 16;
+  for (const s of pack.stations) {
+    if (
+      filter !== "all" &&
+      !pack.services.some((l) => l.type === filter && l.stops.includes(s.id))
+    )
+      continue;
+    const [x, y] = p.xy(s.lon, s.lat),
+      d = Math.hypot(x - e.offsetX, y - e.offsetY);
+    if (d < dist) {
+      best = s;
+      dist = d;
+    }
+  }
+  if (building) {
+    const [lon, lat] = p.inverse(e.offsetX, e.offsetY);
+    editTap(best, { lon, lat });
+  } else if (best) status(best.display || best.name);
+  draw();
+};
+function render() {
+  const panel = $("panel");
+  const opts = pack.stations
+      .filter((s) => !["yard", "shop"].includes(s.site))
+      .map(
+        (s) =>
+          '<option value="' +
+          esc(s.id) +
+          '">' +
+          esc(s.display || s.name) +
+          "</option>",
+      )
+      .join(""),
+    types = Object.entries(pack.types)
+      .map(
+        ([id, t]) =>
+          '<option value="' + esc(id) + '">' + esc(t.label) + "</option>",
+      )
+      .join("");
+  if (tab === "routes") {
+    panel.innerHTML =
+      '<h2>鐵道服務</h2><div class="field"><select id="filter"><option value="all">全部運輸系統</option>' +
+      types +
+      "</select></div>" +
+      pack.services
+        .filter((s) => filter === "all" || s.type === filter)
+        .map(
+          (s) =>
+            '<div class="route"><div><i class="dot" style="background:' +
+            esc(s.color) +
+            '"></i>' +
+            esc(s.name) +
+            '</div><div class="row muted"><span>' +
+            s.stops.length +
+            " 站 · " +
+            fmt(stats.stats[s.id].boardings) +
+            (s.type === "freight" ? " 噸" : " 人次") +
+            '</span><label>班距 <input data-service="' +
+            esc(s.id) +
+            '" type="number" min="2" max="240" value="' +
+            s.headway +
+            '" style="width:64px"> 分</label></div></div>',
+        )
+        .join("");
+    $("filter").value = filter;
+    $("filter").onchange = (e) => {
+      filter = e.target.value;
+      render();
+      draw();
+    };
+    panel.querySelectorAll("[data-service]").forEach(
+      (i) =>
+        (i.onchange = () => {
+          const n = Number(i.value);
+          if (n >= 2 && n <= 240) {
+            log.record(pack);
+            pack.services.find((s) => s.id === i.dataset.service).headway = n;
+            compute();
+            render();
+          } else {
+            status("班距須為 2 至 240 分鐘");
+            render();
+          }
+        }),
+    );
+  }
+  if (tab === "build") editor(panel);
+  if (tab === "journey") {
+    panel.innerHTML =
+      '<h2>旅程試算</h2><div class="field"><label>起站</label><select id="from">' +
+      opts +
+      '</select><label>終站</label><select id="to">' +
+      opts +
+      '</select><button id="find">尋找路線</button></div><div id="result"></div>';
+    $("find").onclick = () => {
+      const r = route(
+        buildNetwork({
+          ...pack,
+          services: pack.services.filter((s) => s.type !== "freight"),
+        }),
+        $("from").value,
+        $("to").value,
+      );
+      highlight = r ? r.legs.flatMap((e) => [e.from, e.to]) : [];
+      $("result").innerHTML = r
+        ? "<b>預估 " +
+          fmt(r.minutes) +
+          " 分鐘</b><p>" +
+          r.legs
+            .map(
+              (e) =>
+                esc(
+                  ((s) => s.display || s.name)(
+                    pack.stations.find((s) => s.id === e.to),
+                  ),
+                ) +
+                " · " +
+                esc(pack.services.find((s) => s.id === e.service).name),
+            )
+            .join("<br>") +
+          "</p>"
+        : "目前無連通路線";
+    };
+  }
+  if (tab === "settings") {
+    panel.innerHTML =
+      "<h2>遊戲設定</h2><p>" +
+      esc(pack.quality) +
+      '</p><p>營運數値、需求與軌道距離均為示範估算。動畫非真實時刻表。</p><button id="sandbox" class="full">從零開始（清空路線）</button><button id="restore" class="full">重設示範路網</button><button id="export" class="full">匯出存檔</button><label class="field">匯入存檔<input type="file" id="import" accept="application/json"></label>';
+    $("sandbox").onclick = () => {
+      if (confirm("清空目前路線？建議先匯出存檔。")) {
+        log.clear();
+        resetDraft();
+        pack.services = [];
+        compute();
+        render();
+      }
+    };
+    $("restore").onclick = () => {
+      if (confirm("重設示範路網？")) {
+        log.clear();
+        resetDraft();
+        pack = structuredClone(initial);
+        compute();
+        render();
+      }
+    };
+    $("export").onclick = () => {
+      const u = URL.createObjectURL(
+          new Blob([JSON.stringify(pack)], { type: "application/json" }),
+        ),
+        a = document.createElement("a");
+      a.href = u;
+      a.download = "rail-architect-tw.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    };
+    $("import").onchange = async (e) => {
+      try {
+        const x = JSON.parse(await e.target.files[0].text());
+        if (
+          !Array.isArray(x.bounds) ||
+          x.bounds.length !== 4 ||
+          !x.bounds.every(Number.isFinite) ||
+          x.id !== initial.id ||
+          !Array.isArray(x.stations) ||
+          !Array.isArray(x.services) ||
+          !x.types ||
+          !Array.isArray(x.outline) ||
+          !x.services.every(
+            (s) =>
+              x.types[s.type] &&
+              Number.isFinite(s.capacity) &&
+              Number.isFinite(s.fare) &&
+              Number.isFinite(s.cost) &&
+              /^#[0-9a-f]{6}$/i.test(s.color),
+          )
+        )
+          throw Error();
+        buildNetwork(x);
+        evaluate(x, sampleTrips(x));
+        selected = [];
+        highlight = [];
+        log.clear();
+        resetDraft();
+        pack = x;
+        compute();
+        render();
+        status("存檔已匯入");
+      } catch {
+        status("存檔無效");
+      }
+    };
+  }
+  draw();
+}
+const log = history();
+let parts = [],
+  site = "station",
+  siteName = "",
+  pin = null,
+  drag = -1,
+  kind = "surface",
+  tracks = 2,
+  share = true,
+  chosen = "",
+  removal = "";
+const lookup = (id) => pack.stations.find((s) => s.id === id);
+const money = (n) =>
+  n.toLocaleString("zh-TW", { maximumFractionDigits: 2 }) + " 億元";
+const options = (dict, v) =>
+  Object.entries(dict)
+    .map(
+      ([k, a]) =>
+        '<option value="' +
+        esc(k) +
+        '" ' +
+        (k === v ? "selected" : "") +
+        ">" +
+        esc(a[0]) +
+        "</option>",
+    )
+    .join("");
+function resetDraft() {
+  parts = [];
+  selected = [];
+  pin = null;
+  chosen = removal = "";
+  highlight = [];
+  drag = -1;
+}
+function changed(msg) {
+  resetDraft();
+  compute();
+  render();
+  status(msg + "，請按儲存保留變更");
+}
+function commit(cost, fn) {
+  log.record(pack);
+  fn();
+  pack.invested = (pack.invested || 0) + cost;
+  changed("已完成");
+}
+function estimate() {
+  return plan(pack, selected, draftType, parts);
+}
+function append(id) {
+  if (id === selected.at(-1)) return;
+  if (selected.length) parts.push({ kind, tracks, share });
+  selected.push(id);
+  try {
+    estimate();
+  } catch (e) {
+    selected.pop();
+    parts.pop();
+    status(e.message);
+  }
+  render();
+}
+function editTap(best, point) {
+  if (mode === "route") {
+    if (best && !["yard", "shop"].includes(best.site)) append(best.id);
+    else status("請點選客運或貨運車站，空白處可在設站工具新增站點");
+  } else if (mode === "site") {
+    if (best) {
+      pin = null;
+      render();
+      status("位置已有站點，請放大後另選");
+      return;
+    }
+    const [w, s, e, n] = pack.bounds;
+    if (point.lon < w || point.lon > e || point.lat < s || point.lat > n) {
+      status("超出地圖範圍");
+      return;
+    }
+    pin = point;
+    render();
+  } else if (best) {
+    chosen = best.id;
+    removal = "";
+    render();
+  }
+}
+function handles() {
+  return estimate().pieces.map((v, i) =>
+    v.shared
+      ? null
+      : v.handle ||
+        curve(lookup(selected[i]), lookup(selected[i + 1]), {
+          lon: (lookup(selected[i]).lon + lookup(selected[i + 1]).lon) / 2,
+          lat: (lookup(selected[i]).lat + lookup(selected[i + 1]).lat) / 2,
+        })[12],
+  );
+}
+function overlay(p) {
+  const pt = (s) => p.xy(s.lon, s.lat);
+  ctx.save();
+  if (pin) {
+    ctx.fillStyle = "#ffd576";
+    ctx.beginPath();
+    ctx.arc(...pt(pin), 9, 0, 7);
+    ctx.fill();
+  }
+  if (mode === "route") {
+    ctx.lineWidth = 4;
+    ctx.setLineDash([8, 4]);
+    estimate().pieces.forEach((part, i) => {
+      ctx.strokeStyle = part.shared ? "#7affc2" : "#ffce68";
+      ctx.beginPath();
+      curve(lookup(selected[i]), lookup(selected[i + 1]), part.handle).forEach(
+        (s, j) => (j ? ctx.lineTo(...pt(s)) : ctx.moveTo(...pt(s))),
+      );
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+    for (const s of handles())
+      if (s) {
+        const [x, y] = pt(s);
+        ctx.fillStyle = "#ffce68";
+        ctx.fillRect(x - 6, y - 6, 12, 12);
+        ctx.strokeStyle = "#183533";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x - 6, y - 6, 12, 12);
+      }
+  }
+  ctx.restore();
+}
+function editor(panel) {
+  const button = (id, label, off = false) =>
+    '<button id="' +
+    id +
+    '" ' +
+    (off ? "disabled" : "") +
+    ">" +
+    label +
+    "</button>";
+  const bind = (id, fn) => ($(id).onclick = fn);
+  let html =
+    '<div class="tools">' +
+    ["route", "site", "remove"]
+      .map(
+        (m, i) =>
+          '<button id="' +
+          m +
+          '" class="' +
+          (mode === m ? "active" : "") +
+          '">' +
+          ["鋪軌", "設站與基地", "拆除"][i] +
+          "</button>",
+      )
+      .join("") +
+    "</div>";
+  if (mode === "site") {
+    html +=
+      '<div class="field"><select id="site">' +
+      options(sites, site) +
+      '</select><input maxlength="32" placeholder="設施名稱" id="siteName" value="' +
+      esc(siteName) +
+      '"></div><p>' +
+      (pin
+        ? pin.lat.toFixed(4) + "°, " + pin.lon.toFixed(4) + "°"
+        : "點地圖空白處定位") +
+      " · " +
+      money(sites[site][1]) +
+      "</p>" +
+      button("place", "確認興建", !pin || !siteName.trim());
+  } else if (mode === "route") {
+    const q = estimate();
+    html +=
+      '<div class="field"><input id="lineName" maxlength="40" placeholder="路線名稱" value="' +
+      esc(draftName) +
+      '"><select id="lineType">' +
+      options(
+        Object.fromEntries(
+          Object.entries(pack.types).map(([k, v]) => [k, [v.label]]),
+        ),
+        draftType,
+      ) +
+      '</select></div><div class="tools"><select id="kind">' +
+      options(works, kind) +
+      '</select><select id="tracks">' +
+      options({ 1: ["單線"], 2: ["雙線"], 4: ["複複線"] }, String(tracks)) +
+      '</select></div><label><input type="checkbox" id="share" ' +
+      (share ? "checked" : "") +
+      '> 同類路段優先共線</label><p class="muted">依序點站，工程設定套用至下一段。拖曳黃色方塊調彎，綠線為共線。重用交會站可建支線。</p><div id="preview">' +
+      q.km.toFixed(2) +
+      " km · " +
+      money(q.cost) +
+      " · 共線 " +
+      q.shared +
+      ' 段</div><div class="tools">' +
+      button("back", "撤回一站", !selected.length) +
+      button(
+        "loop",
+        "閉合環線",
+        new Set(selected).size < 3 || selected[0] === selected.at(-1),
+      ) +
+      button("finish", "確認鋪軌", !q.km) +
+      "</div><p>" +
+      selected
+        .map(
+          (id, i) =>
+            esc(lookup(id).name) +
+            (i < parts.length
+              ? " → " +
+                (q.pieces[i].shared
+                  ? "共線"
+                  : works[parts[i].kind][0] + parts[i].tracks + "線") +
+                " → "
+              : ""),
+        )
+        .join("") +
+      "</p>";
+  } else {
+    const station = lookup(chosen),
+      used = pack.services.filter((l) => l.stops.includes(chosen));
+    html +=
+      '<p>點選站點或從清單選取路線。</p><div class="field"><select id="removeLine"><option value="">選擇拆除路線</option>' +
+      pack.services
+        .map(
+          (l) =>
+            '<option value="' +
+            esc(l.id) +
+            '" ' +
+            (l.id === removal ? "selected" : "") +
+            ">" +
+            esc(l.name) +
+            "</option>",
+        )
+        .join("") +
+      "</select></div>";
+    if (station)
+      html +=
+        "<p>" + esc(station.name) + " · " + used.length + " 條路線使用中</p>";
+    html += button(
+      "removeNow",
+      "確認拆除",
+      !removal &&
+        (!station ||
+          !!used.length ||
+          pack.freightDemand?.some((t) => [t.from, t.to].includes(chosen))),
+    );
+  }
+  panel.innerHTML =
+    html +
+    '<div class="tools">' +
+    button("undoBuild", "復原", !log.past.length) +
+    button("redoBuild", "重做", !log.future.length) +
+    button("clearDraft", "取消草稿") +
+    '</div><p class="muted">累計建設 ' +
+    money(pack.invested || 0) +
+    " · 遊戲估價，拆除不退費</p>";
+  for (const m of ["route", "site", "remove"])
+    bind(m, () => {
+      mode = m;
+      pin = null;
+      chosen = removal = "";
+      render();
+    });
+  bind("clearDraft", () => {
+    resetDraft();
+    render();
+  });
+  for (const id of ["undoBuild", "redoBuild"])
+    bind(id, () => {
+      pack = log.move(pack, id === "redoBuild");
+      changed("建設紀錄已更新");
+    });
+  if (mode === "route") {
+    $("lineName").oninput = (e) => (draftName = e.target.value);
+    $("lineType").onchange = (e) => {
+      draftType = e.target.value;
+      render();
+    };
+    $("kind").onchange = (e) => (kind = e.target.value);
+    $("tracks").onchange = (e) => (tracks = Number(e.target.value));
+    $("share").onchange = (e) => (share = e.target.checked);
+    bind("back", () => {
+      parts.pop();
+      selected.pop();
+      render();
+    });
+    bind("loop", () => append(selected[0]));
+    bind("finish", () => {
+      const q = estimate();
+      commit(q.cost, () => {
+        pack.services.push({
+          ...pack.types[draftType],
+          type: draftType,
+          id: pack.id + ":user:" + crypto.randomUUID(),
+          name: draftName.trim() || "自訂路線",
+          stops: [...selected],
+          pieces: q.pieces,
+          distances: q.distances,
+        });
+        draftName = "";
+      });
+    });
+  } else if (mode === "site") {
+    $("site").onchange = (e) => {
+      site = e.target.value;
+      render();
+    };
+    $("siteName").oninput = (e) => {
+      siteName = e.target.value;
+      $("place").disabled = !pin || !siteName.trim();
+    };
+    bind("place", () =>
+      commit(sites[site][1], () => {
+        pack.stations.push({
+          ...pin,
+          id: pack.id + ":user:" + crypto.randomUUID(),
+          site,
+          name: siteName.trim(),
+          demand: site === "hub" ? 160 : site === "station" ? 40 : 0,
+        });
+        siteName = "";
+      }),
+    );
+  } else {
+    $("removeLine").onchange = (e) => {
+      removal = e.target.value;
+      chosen = "";
+      render();
+    };
+    bind("removeNow", () => {
+      if (
+        confirm(
+          "確定拆除 " +
+            (removal
+              ? pack.services.find((l) => l.id === removal).name
+              : lookup(chosen).name) +
+            "？",
+        )
+      )
+        commit(0, () => {
+          if (removal)
+            pack.services = pack.services.filter((l) => l.id !== removal);
+          else pack.stations = pack.stations.filter((s) => s.id !== chosen);
+        });
+    });
+  }
+}
+
+let draftName = "",
+  draftType = "hsr";
+document.querySelectorAll("nav button").forEach(
+  (b) =>
+    (b.onclick = () => {
+      tab = b.dataset.tab;
+      if (tab === "build") filter = "all";
+      building = tab === "build";
+      document
+        .querySelectorAll("nav button")
+        .forEach((x) => x.classList.toggle("active", x === b));
+      render();
+    }),
+);
+$("save").onclick = () => {
+  try {
+    localStorage.setItem("rail-architect:tw:geo1", JSON.stringify(pack));
+    status("已儲存至本機");
+  } catch {
+    status("儲存失敗，請匯出存檔");
+  }
+};
+$("focus").onchange = (e) => {
+  const [lon, lat, k] = e.target.value.split(",").map(Number);
+  zoom = k;
+  ox = oy = 0;
+  const p = projection(),
+    [x, y] = p.xy(lon, lat);
+  ox = p.w / 2 - x;
+  oy = p.h / 2 - y;
+  draw();
+};
+$("layer").onchange = draw;
+compute();
+render();
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
