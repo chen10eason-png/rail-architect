@@ -1,3 +1,4 @@
+import { models, progress, schedule } from "./core/dispatch.mjs";
 import { history, curve, plan, works, sites } from "./core/construction.mjs";
 import { initial, paint } from "./geography.mjs";
 import { buildNetwork, route } from "./core/network.mjs";
@@ -34,6 +35,7 @@ try {
   );
   if (x?.id === initial.id && Array.isArray(x.services)) {
     buildNetwork(x);
+    schedule(x);
     pack = x;
   }
 } catch {}
@@ -44,8 +46,241 @@ let moved = false;
 function status(t) {
   $("status").textContent = t;
 }
+let clock = 480,
+  rate = 10,
+  board,
+  chosenLine = "",
+  lastTime = performance.now();
+const hh = (t) =>
+  [Math.floor(t / 60) % 24, Math.floor(t) % 60]
+    .map((x) => String(x).padStart(2, "0"))
+    .join(":");
+const hm = (t) => (t >= 1440 ? "+" + Math.floor(t / 1440) + "日 " : "") + hh(t);
+function updateClock() {
+  const now = performance.now();
+  if (!document.hidden)
+    clock = (clock + ((now - lastTime) * rate) / 60000) % 1440;
+  lastTime = now;
+  $("clock").textContent = hh(clock);
+}
+function trains(l, stations, p) {
+  const plan = board.plans.get(l.id);
+  if (!plan) return;
+  for (const run of plan.runs) {
+    const legs = run.legs;
+    let t = clock;
+    if (t < run.t) t += 1440;
+    if (t > legs.at(-1).end) continue;
+    let lo = 0,
+      hi = legs.length - 1;
+    while (lo < hi) {
+      let mid = (lo + hi) >> 1;
+      if (legs[mid].end < t) lo = mid + 1;
+      else hi = mid;
+    }
+    const leg = legs[lo],
+      path = curve(
+        stations.get(leg.a),
+        stations.get(leg.b),
+        l.pieces?.[leg.i]?.handle,
+      );
+    const v = progress(leg, t - leg.start),
+      u = (run.dir === 1 ? v : 1 - v) * (path.length - 1),
+      i = Math.min(path.length - 2, Math.floor(u)),
+      a = path[i],
+      b = path[i + 1];
+    const [x, y] = p.xy(
+      a.lon + (b.lon - a.lon) * (u - i),
+      a.lat + (b.lat - a.lat) * (u - i),
+    );
+    if (x < 0 || y < 0 || x > p.w || y > p.h) continue;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(
+      Math.atan2(a.lat - b.lat, b.lon - a.lon) + (run.dir < 0 ? Math.PI : 0),
+    );
+    ctx.fillStyle = t < leg.start ? "#ffcb66" : "#fff";
+    ctx.strokeStyle = "#183534";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(-7, 1, 14, 6, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = l.color;
+    ctx.fillRect(-5, 3, 7, 2);
+    ctx.restore();
+  }
+}
+function dispatchPanel(panel) {
+  const l = pack.services.find((s) => s.id === chosenLine) || pack.services[0];
+  if (!l) {
+    panel.textContent = "請先建設路線";
+    return;
+  }
+  const { o, runs, times, capacity, wait } = board.plans.get(l.id);
+  const station = (i) =>
+    esc(lookup(l.stops[i]).display || lookup(l.stops[i]).name);
+  const list = (val) =>
+    l.stops
+      .map(
+        (_, i) =>
+          '<option value="' +
+          i +
+          '" ' +
+          (i === val ? "selected" : "") +
+          ">" +
+          station(i) +
+          "</option>",
+      )
+      .join("");
+  const input = (key, label, min, max) =>
+    "<label>" +
+    label +
+    '<input id="' +
+    key +
+    '" type="number" min="' +
+    min +
+    '" max="' +
+    max +
+    '" required value="' +
+    o[key] +
+    '"></label>';
+  panel.innerHTML =
+    '<div class="field"><select id="line">' +
+    pack.services
+      .map(
+        (v, i) =>
+          '<option value="' +
+          i +
+          '" ' +
+          (v === l ? "selected" : "") +
+          ">" +
+          esc(v.name) +
+          "</option>",
+      )
+      .join("") +
+    '</select></div><form id="schedule"><div class="field"><label>車型 · ' +
+    models[l.type][0] +
+    '</label><select id="variant"><option>標準型</option><option>高容量型</option><option>高速型</option></select></div><div class="pairs">' +
+    input("cars", "編組（輛）", 1, 24) +
+    input("dwell", "停站（秒）", 10, 300) +
+    '<label>首班<input id="first" type="time" required value="' +
+    hh(o.first) +
+    '"></label><label>末班截止<input id="last" type="time" required value="' +
+    hh(o.last) +
+    '"></label>' +
+    input("peak", "尖峰班距（分）", 2, 240) +
+    input("off", "離峰班距（分）", 2, 240) +
+    '<label>區間起站<select id="start">' +
+    list(o.start) +
+    '</select></label><label>區間終站<select id="end">' +
+    list(o.end) +
+    '</select></label></div><p class="muted">尖峰 07–09、17–19 時。雙向同表，首末班須在同一天。</p><details><summary>停靠站與異常調度</summary><div class="tools"><button type="button" id="local">各站停</button><button type="button" id="fast">隔站快車</button></div>' +
+    input("delay", "首班故障延誤（分）", 0, 120) +
+    '<div id="stops"></div></details><button class="full" type="submit">套用班表</button><div id="msg" role="status"></div></form><h3>現行班表</h3><p>每方向 ' +
+    times.length +
+    " 班 · 每列 " +
+    capacity +
+    (l.type === "freight" ? " 噸" : " 人") +
+    "<br>平均區間待避 " +
+    (wait / runs.length).toFixed(1) +
+    ' 分／列</p><select class="full" id="run"></select><div id="times"></div>';
+  $("variant").selectedIndex = o.variant;
+  $("line").onchange = (e) => {
+    chosenLine = pack.services[+e.target.value].id;
+    render();
+  };
+  const stops = () => {
+    $("stops").innerHTML = l.stops
+      .map((_, i) =>
+        i > +$("start").value && i < +$("end").value
+          ? '<label><input type="checkbox" data-stop="' +
+            i +
+            '" ' +
+            (o.skip[i] ? "" : "checked") +
+            ">" +
+            station(i) +
+            "</label>"
+          : "",
+      )
+      .join("");
+  };
+  stops();
+  $("start").onchange = $("end").onchange = stops;
+  for (const id of ["local", "fast"])
+    $(id).onclick = () =>
+      panel
+        .querySelectorAll("[data-stop]")
+        .forEach((el, i) => (el.checked = id === "local" || i % 2 === 1));
+  $("schedule").onsubmit = (e) => {
+    e.preventDefault();
+    const d = {
+      variant: $("variant").selectedIndex,
+      skip: l.stops.map(() => false),
+    };
+    for (const k of ["start", "end", "peak", "off", "cars", "dwell", "delay"])
+      d[k] = +$(k).value;
+    for (const k of ["first", "last"]) d[k] = $(k).valueAsNumber / 60000;
+    if (d.start >= d.end || d.first >= d.last) {
+      $("msg").textContent = "請確認起站在終站之前，首班早於末班。";
+      return;
+    }
+    panel
+      .querySelectorAll("[data-stop]")
+      .forEach((x) => (d.skip[+x.dataset.stop] = !x.checked));
+    if (
+      l.stops[d.start] === l.stops[d.end] &&
+      !d.skip.some((v, i) => i > d.start && i < d.end && !v)
+    ) {
+      $("msg").textContent = "環線須保留中途停靠站";
+      return;
+    }
+    log.record(pack);
+    l.dispatch = d;
+    l.headway = d.off;
+    compute();
+    render();
+    $("msg").textContent = "已套用，請儲存以保留設定";
+  };
+  $("run").innerHTML = runs
+    .map(
+      (r, i) =>
+        '<option value="' +
+        i +
+        '">' +
+        hh(r.t) +
+        " 往 " +
+        station(r.dir === 1 ? o.end : o.start) +
+        "</option>",
+    )
+    .join("");
+  $("run").onchange = () => {
+    const r = runs[+$("run").value];
+    $("times").innerHTML =
+      "<p>實發 " +
+      hm(r.legs[0].start) +
+      "</p>" +
+      r.legs
+        .map((g) => {
+          const j = g.i + (r.dir > 0 ? 1 : 0);
+          return (
+            '<div class="row route"><span>' +
+            station(j) +
+            "</span><span>" +
+            hm(g.end) +
+            (o.skip[j] && j !== o.start && j !== o.end ? " 通過" : "") +
+            (g.wait > 0.01 ? " · 前段待避 " + g.wait.toFixed(1) + "分" : "") +
+            "</span></div>"
+          );
+        })
+        .join("");
+  };
+  $("run").onchange();
+}
+
 function compute() {
-  stats = evaluate(pack, sampleTrips(pack));
+  board = schedule(pack);
+  stats = evaluate({ ...pack, services: board.services }, sampleTrips(pack));
   $("kpis").innerHTML = [
     ["每日模擬運量", fmt(stats.served) + " 人"],
     ["未服務需求", fmt(stats.unserved) + " 人"],
@@ -112,20 +347,7 @@ function draw() {
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     if (coords.length > 1 && zoom > 2 && $("layer").value !== "tracks") {
-      const z = (tick / 350 + l.id.length * 0.17) % (coords.length - 1),
-        i = Math.floor(z),
-        a = coords[i],
-        b = coords[i + 1];
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.arc(
-        a[0] + (b[0] - a[0]) * (z - i),
-        a[1] + (b[1] - a[1]) * (z - i),
-        3,
-        0,
-        7,
-      );
-      ctx.fill();
+      trains(l, stations, p);
     }
   }
   const active = new Set(
@@ -171,7 +393,7 @@ new ResizeObserver(() => {
 }).observe(canvas);
 setInterval(() => {
   if (!document.hidden) {
-    tick++;
+    updateClock();
     draw();
   }
 }, 100);
@@ -296,6 +518,7 @@ function render() {
           '<option value="' + esc(id) + '">' + esc(t.label) + "</option>",
       )
       .join("");
+  if (tab === "dispatch") dispatchPanel(panel);
   if (tab === "routes") {
     panel.innerHTML =
       '<h2>鐵道服務</h2><div class="field"><select id="filter"><option value="all">全部運輸系統</option>' +
@@ -314,7 +537,7 @@ function render() {
             " 站 · " +
             fmt(stats.stats[s.id].boardings) +
             (s.type === "freight" ? " 噸" : " 人次") +
-            '</span><label>班距 <input data-service="' +
+            '</span><label>離峰 <input data-service="' +
             esc(s.id) +
             '" type="number" min="2" max="240" value="' +
             s.headway +
@@ -331,9 +554,13 @@ function render() {
       (i) =>
         (i.onchange = () => {
           const n = Number(i.value);
-          if (n >= 2 && n <= 240) {
+          if (Number.isInteger(n) && n >= 2 && n <= 240) {
             log.record(pack);
-            pack.services.find((s) => s.id === i.dataset.service).headway = n;
+            const service = pack.services.find(
+              (s) => s.id === i.dataset.service,
+            );
+            service.headway = n;
+            if (service.dispatch) service.dispatch.off = n;
             compute();
             render();
           } else {
@@ -355,7 +582,7 @@ function render() {
       const r = route(
         buildNetwork({
           ...pack,
-          services: pack.services.filter((s) => s.type !== "freight"),
+          services: board.services.filter((s) => s.type !== "freight"),
         }),
         $("from").value,
         $("to").value,
@@ -437,6 +664,7 @@ function render() {
         )
           throw Error();
         buildNetwork(x);
+        schedule(x);
         evaluate(x, sampleTrips(x));
         selected = [];
         highlight = [];
@@ -834,6 +1062,13 @@ $("focus").onchange = (e) => {
   draw();
 };
 $("layer").onchange = draw;
+$("rate").onchange = (e) => (rate = +e.target.value);
+$("jump").onchange = (e) => {
+  if (Number.isFinite(e.target.valueAsNumber))
+    clock = e.target.valueAsNumber / 60000;
+  updateClock();
+  draw();
+};
 compute();
 render();
 if ("serviceWorker" in navigator)
