@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>更新鐵道規劃物語</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      background: #0e2728;
+      color: #fff1d9;
+      font: 17px/1.7 system-ui;
+    }
+    main {
+      max-width: 25em;
+      padding: 26px;
+    }
+    small {
+      letter-spacing: 3px;
+      color: #98d4be;
+    }
+    h1 {
+      font-size: 26px;
+    }
+    a {
+      color: #ffce8c;
+    }
+    progress {
+      accent-color: #ffce8c;
+      width: 100%;
+    }
+  </style>
+  <main>
+    <small>RAIL ARCHITECT　/　TAIWAN</small>
+    <h1>鐵道規劃物語</h1>
+    <progress></progress>
+    <p role="status">
+      正在更新離線檔案，完成後會自動進入遊戲。請保持連線，存檔和星數都會保留。
+    </p>
+    <a href="./update.html" hidden>重新檢查更新</a>
+  </main>
+  <script>
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    async function update() {
+      const reg = await navigator.serviceWorker.register("./sw.js", {
+        updateViaCache: "none",
+      });
+      await reg.update().catch(() => {});
+      for (let i = 0; i < 150; i++) {
+        const worker = navigator.serviceWorker.controller;
+        if (
+          worker &&
+          worker.state === "activated" &&
+          !reg.installing &&
+          !reg.waiting
+        ) {
+          const channel = new MessageChannel();
+          const response = new Promise(
+            (resolve) => (channel.port1.onmessage = (e) => resolve(e.data)),
+          );
+          worker.postMessage("release", [channel.port2]);
+          const version = await Promise.race([response, sleep(800)]);
+          channel.port1.close();
+          if (version && version.startsWith("rail-architect-")) {
+            location.replace("./");
+            return;
+          }
+        }
+        await sleep(800);
+      }
+      throw Error("timeout");
+    }
+    update().catch(() => {
+      document.querySelector("progress").hidden = true;
+      document.querySelector("p").textContent =
+        "更新未完成。請用 Safari 或 Chrome 開啟這個頁面，確認連線後再試一次。原有存檔仍保留。";
+      document.querySelector("a").hidden = false;
+    });
+  </script>
+</html>

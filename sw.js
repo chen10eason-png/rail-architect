@@ -1,4 +1,4 @@
-const key = "rail-architect-tw-interface-12a",
+const key = "rail-architect-tw-interface-12b",
   files = [
     "./src/interface.mjs",
     "./interface.css",
@@ -32,26 +32,59 @@ const key = "rail-architect-tw-interface-12a",
     "./src/core/operations.mjs",
     "./src/packs/tw/demo.mjs",
   ];
-self.addEventListener("install", (e) =>
-  e.waitUntil(caches.open(key).then((c) => c.addAll(files))),
-);
-self.addEventListener("activate", (e) =>
-  e.waitUntil(
-    caches
-      .keys()
-      .then((ks) =>
-        Promise.all(
-          ks
-            .filter((k) => k.startsWith("rail-architect-") && k !== key)
-            .map((k) => caches.delete(k)),
-        ),
-      ),
-  ),
-);
-self.addEventListener("fetch", (e) => {
-  if (
-    e.request.method === "GET" &&
-    new URL(e.request.url).origin === location.origin
-  )
-    e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request)));
+// Keep the current release usable until the whole new pack has downloaded.
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(key);
+      await cache.addAll(
+        files.map((url) => new Request(url, { cache: "reload" })),
+      );
+      const entry = await fetch("./index.html?release=" + key, {
+        cache: "no-store",
+      });
+      const html = await entry.clone().text();
+      if (
+        !entry.ok ||
+        !html.includes("PHASE 12.0.1") ||
+        !html.includes("interface.css")
+      )
+        throw Error("Inconsistent release");
+      await cache.put("./index.html", entry.clone());
+      await cache.put("./", entry);
+      await self.skipWaiting();
+    })(),
+  );
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    (async () => {
+      await self.clients.claim();
+      const names = await caches.keys();
+      await Promise.all(
+        names
+          .filter((k) => k.startsWith("rail-architect-") && k !== key)
+          .map((k) => caches.delete(k)),
+      );
+    })(),
+  );
+});
+self.addEventListener("message", (event) => {
+  if (event.data === "release") event.ports[0]?.postMessage(key);
+});
+self.addEventListener("fetch", (event) => {
+  const request = event.request,
+    url = new URL(request.url);
+  if (request.method !== "GET" || !url.href.startsWith(self.registration.scope))
+    return;
+  if (url.pathname.endsWith("/update.html")) return;
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(key);
+      const hit = await cache.match(request, {
+        ignoreSearch: request.mode === "navigate",
+      });
+      return hit || fetch(request);
+    })(),
+  );
 });

@@ -1931,7 +1931,14 @@ $("jump").onchange = (e) => {
 compute();
 render();
 if ("serviceWorker" in navigator)
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+  navigator.serviceWorker
+    .register("./sw.js", { updateViaCache: "none" })
+    .then((reg) => {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) reg.update().catch(() => {});
+      });
+    })
+    .catch(() => {});
 
 const showViewer = viewer($("cinema"));
 function enter(key, m, resume) {
