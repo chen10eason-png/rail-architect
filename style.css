@@ -369,3 +369,32 @@ nav button {
 #scenario button {
   background: #24765b;
 }
+nav {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.account {
+  padding: 7px 0;
+  font-size: 13px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.account b {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#panel details summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+#outlook {
+  color: #ffe39d;
+  margin-bottom: 10px;
+}
+#startBiz,
+#closeMonth,
+#develop {
+  background: #24765b;
+}
+#notice {
+  color: #ffce79;
+}
