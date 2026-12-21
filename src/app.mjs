@@ -1,6 +1,7 @@
 import { models, progress, schedule } from "./core/dispatch.mjs";
 import { history, curve, plan, works, sites } from "./core/construction.mjs";
-import { initial, paint } from "./geography.mjs";
+import { prepare, periods } from "./core/demand.mjs";
+import { initial, paint, population } from "./geography.mjs";
 import { buildNetwork, route } from "./core/network.mjs";
 import { evaluate, sampleTrips } from "./core/operations.mjs";
 const $ = (id) => document.getElementById(id),
@@ -278,12 +279,163 @@ function dispatchPanel(panel) {
   $("run").onchange();
 }
 
+let sequence = 0,
+  periodView = 0,
+  heat = "off",
+  comparison = null;
+const worker = new Worker(new URL("./demand-worker.mjs", import.meta.url), {
+  type: "module",
+});
+worker.onerror = () => status("客流計算失敗，請重新載入");
+worker.onmessage = ({ data }) => {
+  if (data.id !== sequence) return;
+  stats = data.result;
+  metrics();
+  if (tab === "demand") report();
+  if (tab === "routes")
+    document
+      .querySelectorAll("[data-load]")
+      .forEach(
+        (el) => (el.textContent = fmt(stats.stats[el.dataset.load].boardings)),
+      );
+  draw();
+};
 function compute() {
   board = schedule(pack);
-  stats = evaluate({ ...pack, services: board.services }, sampleTrips(pack));
+  const id = ++sequence;
+  worker.postMessage({
+    id,
+    data: id === 1 ? population : null,
+    pack: { ...pack, services: prepare(board) },
+  });
+  stats = null;
+  $("kpis").innerHTML = '<div class="metric">客流計算中…</div>';
+}
+function report() {
+  if (!$("summary")) return;
+  if (!stats) {
+    $("summary").textContent = "計算中…";
+    return;
+  }
+  const s = stats.parts[periodView],
+    name = (id) => esc(lookup(id)?.name || id);
+  const top = Object.entries(s.stations)
+    .sort((a, b) => b[1].board - a[1].board)
+    .slice(0, 5);
+  const row = (k, v) =>
+    '<div class="row route"><span>' + k + "</span><b>" + v + "</b></div>";
+  $("summary").innerHTML =
+    "<h3>全日出行分布</h3>" +
+    row("總需求", fmt(stats.total)) +
+    row(
+      "鐵路分擔率",
+      ((100 * stats.served) / (stats.total || 1)).toFixed(1) + "%",
+    ) +
+    row("其他運具", fmt(stats.other)) +
+    row("無可用路線", fmt(stats.blocked)) +
+    row("滿載未上車", fmt(stats.stranded)) +
+    "<p>" +
+    Object.entries(stats.purpose)
+      .map(([k, v]) => k + " " + fmt(v))
+      .join(" · ") +
+    "</p>" +
+    (comparison
+      ? row("較上次方案運量", fmt(stats.served - comparison.served)) +
+        row("損益變化（元）", fmt(stats.revenue - stats.cost - comparison.net))
+      : "") +
+    "<h3>" +
+    periods[periodView] +
+    "</h3>" +
+    row("搭乘人次", fmt(s.served)) +
+    row("轉乘次數", fmt(s.transfers)) +
+    row("滯留", fmt(s.stranded)) +
+    "<h3>起站運量前五名</h3>" +
+    top.map(([id, v]) => row(name(id), fmt(v.board))).join("") +
+    "<h3>區間需求／運能</h3>" +
+    s.hot
+      .map((e) =>
+        row(
+          name(e.a) + " → " + name(e.b),
+          Math.round((100 * e.want) / e.cap) + "%",
+        ),
+      )
+      .join("");
+}
+function demandPanel(panel) {
+  const lines = pack.services.filter((s) => s.type !== "freight");
+  panel.innerHTML =
+    '<h2>客流與票價</h2><form class="field" id="scenario"><select id="day"><option>平日</option><option>假日</option></select><label>轉乘步行時間（分鐘）</label><input id="walk" type="number" required min="0" max="45" value="' +
+    (Number.isFinite(pack.transfer) ? pack.transfer : 5) +
+    '">' +
+    (lines.length
+      ? '<label>每人公里票價（元）</label><select id="fareLine">' +
+        lines
+          .map(
+            (l, i) => '<option value="' + i + '">' + esc(l.name) + "</option>",
+          )
+          .join("") +
+        '</select><input id="fare" type="number" step="0.01" min="0" max="99" required>'
+      : "") +
+    '<button>套用並比較</button></form><div class="field"><select id="period">' +
+    periods.map((v) => "<option>" + v + "</option>").join("") +
+    '</select><select id="heat"><option value="off">關閉熱區</option><option value="pop">推估人口</option><option value="board">起站運量</option><option value="left">滯留人次</option></select></div><div id="summary"></div><p class="muted">2025 戶籍人口依道路、住宅與地標推估。通勤、通學、商務、購物及觀光為遊戲模型。早尖峰 07–09，晚尖峰 17–19。滯留未結轉。</p>';
+  $("day").selectedIndex = pack.holiday ? 1 : 0;
+  if (lines.length) {
+    $("fareLine").onchange = () =>
+      ($("fare").value = lines[+$("fareLine").value].fare);
+    $("fareLine").onchange();
+  }
+  $("period").selectedIndex = periodView;
+  $("period").onchange = (e) => {
+    periodView = e.target.selectedIndex;
+    report();
+    draw();
+  };
+  $("heat").value = heat;
+  $("heat").onchange = (e) => {
+    heat = e.target.value;
+    draw();
+  };
+  $("scenario").onsubmit = (e) => {
+    e.preventDefault();
+    log.record(pack);
+    comparison = stats
+      ? { served: stats.served, net: stats.revenue - stats.cost }
+      : null;
+    pack.holiday = !!$("day").selectedIndex;
+    pack.transfer = +$("walk").value;
+    if (lines.length) lines[+$("fareLine").value].fare = +$("fare").value;
+    compute();
+    report();
+    status("已套用，按儲存保留客流設定");
+  };
+  report();
+}
+function demandMap(p) {
+  if (tab !== "demand" || heat === "off") return;
+  const dot = (lon, lat, n) => {
+    if (!n) return;
+    const [x, y] = p.xy(lon, lat);
+    if (x < 0 || y < 0 || x > p.w || y > p.h) return;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.min(25, 2 + Math.sqrt(n) * 0.052), 0, 7);
+    ctx.fill();
+  };
+  ctx.fillStyle =
+    heat === "left"
+      ? "#ff5249b0"
+      : heat === "board"
+        ? "#36e5d890"
+        : "#ffbc503c";
+  if (heat === "pop") for (const point of population.cells) dot(...point);
+  else if (stats)
+    for (const s of pack.stations)
+      dot(s.lon, s.lat, stats.parts[periodView].stations[s.id]?.[heat]);
+}
+function metrics() {
   $("kpis").innerHTML = [
     ["每日模擬運量", fmt(stats.served) + " 人"],
-    ["未服務需求", fmt(stats.unserved) + " 人"],
+    ["無路線或滿載", fmt(stats.unserved) + " 人"],
     ["平均旅程", fmt(stats.average) + " 分"],
     ["每日貨運", fmt(stats.freightServed) + " 噸"],
     ["每日營運損益", "NT$ " + fmt(stats.revenue - stats.cost)],
@@ -323,6 +475,7 @@ function draw() {
   ctx.fillStyle = "#203e43";
   ctx.fillRect(0, 0, p.w, p.h);
   paint(ctx, p, zoom, $("layer").value);
+  demandMap(p);
   const stations = new Map(pack.stations.map((s) => [s.id, s]));
   for (const l of pack.services) {
     if (filter !== "all" && l.type !== filter) continue;
@@ -518,6 +671,7 @@ function render() {
           '<option value="' + esc(id) + '">' + esc(t.label) + "</option>",
       )
       .join("");
+  if (tab === "demand") demandPanel(panel);
   if (tab === "dispatch") dispatchPanel(panel);
   if (tab === "routes") {
     panel.innerHTML =
@@ -535,7 +689,11 @@ function render() {
             '</div><div class="row muted"><span>' +
             s.stops.length +
             " 站 · " +
-            fmt(stats.stats[s.id].boardings) +
+            '<span data-load="' +
+            esc(s.id) +
+            '">' +
+            (stats ? fmt(stats.stats[s.id].boardings) : "…") +
+            "</span>" +
             (s.type === "freight" ? " 噸" : " 人次") +
             '</span><label>離峰 <input data-service="' +
             esc(s.id) +
