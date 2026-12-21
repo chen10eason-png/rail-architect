@@ -52,6 +52,8 @@ export function catchment(stations, data) {
   }
   for (const z of zones) {
     z.walk = z.pop ? (z.walk / z.pop) * 13 : 6;
+    z.pop += z.growth || 0;
+    z.jobs += (z.newJobs || 0) / 500;
     z.jobs += z.demand / 25 + z.pop / 15000;
   }
   return zones;
