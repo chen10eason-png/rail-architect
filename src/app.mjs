@@ -1,3 +1,17 @@
+import {
+  recovery,
+  unit,
+  limit,
+  openBooks,
+  spend,
+  quote,
+  fleet,
+  borrow,
+  develop,
+  forecast,
+  closeMonth,
+  annual,
+} from "./core/economy.mjs";
 import { models, progress, schedule } from "./core/dispatch.mjs";
 import { history, curve, plan, works, sites } from "./core/construction.mjs";
 import { prepare, periods } from "./core/demand.mjs";
@@ -236,9 +250,13 @@ function dispatchPanel(panel) {
       $("msg").textContent = "環線須保留中途停靠站";
       return;
     }
-    log.record(pack);
-    l.dispatch = d;
-    l.headway = d.off;
+    if (
+      !transact(0, () => {
+        l.dispatch = d;
+        l.headway = d.off;
+      })
+    )
+      return;
     compute();
     render();
     $("msg").textContent = "已套用，請儲存以保留設定";
@@ -291,6 +309,7 @@ worker.onmessage = ({ data }) => {
   if (data.id !== sequence) return;
   stats = data.result;
   metrics();
+  if (tab === "finance") finance($("panel"));
   if (tab === "demand") report();
   if (tab === "routes")
     document
@@ -306,7 +325,17 @@ function compute() {
   worker.postMessage({
     id,
     data: id === 1 ? population : null,
-    pack: { ...pack, services: prepare(board) },
+    pack: {
+      ...pack,
+      books: undefined,
+      stations: pack.stations.map((s) => {
+        const project = pack.books?.projects.find((p) => p.id === s.id);
+        return project
+          ? { ...s, growth: project.residents, newJobs: project.jobs }
+          : s;
+      }),
+      services: prepare(board),
+    },
   });
   stats = null;
   $("kpis").innerHTML = '<div class="metric">客流計算中…</div>';
@@ -652,6 +681,235 @@ canvas.onpointerup = (e) => {
   } else if (best) status(best.display || best.name);
   draw();
 };
+const dollars = (v) =>
+  (v / unit).toLocaleString("zh-TW", { maximumFractionDigits: 4 }) + " 億";
+function transact(cost, fn) {
+  const before = structuredClone(pack),
+    oldName = draftName,
+    oldSite = siteName;
+  try {
+    fn();
+    if (pack.books) {
+      const q = quote(pack.books, schedule(pack), cost);
+      if (q.total > 0 && q.total > pack.books.cash)
+        throw Error("可用資金不足，請到財務頁融資或縮減規模");
+      if (
+        q.total &&
+        !confirm(
+          "工程 " +
+            dollars(q.build) +
+            "、購車 " +
+            dollars(q.vehicles) +
+            "（新增 " +
+            Object.values(q.add).reduce((a, b) => a + b, 0) +
+            " 輛）\n完成後現金 " +
+            dollars(pack.books.cash - q.total) +
+            "，確定執行？",
+        )
+      )
+        throw Error("已取消，未扣款");
+      spend(pack.books, q);
+    }
+    log.record(before);
+    return true;
+  } catch (e) {
+    pack = before;
+    draftName = oldName;
+    siteName = oldSite;
+    status(e.message);
+    render();
+    if ($("msg")) $("msg").textContent = e.message;
+    return false;
+  }
+}
+function finance(panel) {
+  const b = pack.books;
+  const row = (k, v) =>
+    '<div class="row account"><span>' + k + "</span><b>" + v + "</b></div>";
+  if (!b) {
+    panel.innerHTML =
+      '<h2>自由建設</h2><p>目前不限資金。可沿用現有路網與車隊開始經營，取得 3,000 億元營運資金。新工程與增購車輛會扣款。</p><button class="full" id="startBiz">開始經營</button><p class="muted">經營進度可儲存。返回開局時的自由建設存檔會放棄本次經營變更，建議先匯出。</p>';
+    $("startBiz").onclick = () => {
+      if (!stats) return status("請等候客流試算");
+      const base = structuredClone(pack);
+      pack.books = openBooks(board);
+      pack.books.base = base;
+      log.clear();
+      resetDraft();
+      render();
+      status("經營模式已啟用，請按儲存保留進度");
+    };
+    return;
+  }
+  const current = stats ? forecast(pack, stats).row : null;
+  const detail = (r) =>
+    [
+      ["客貨運收入", "revenue"],
+      ["聯開租金", "rent"],
+      ["電力", "power"],
+      ["人事", "staff"],
+      ["車輛維修", "maintenance"],
+      ["設施維護", "infrastructure"],
+      ["營業利益", "operating"],
+      ["利息", "interest"],
+      ["稅前損益", "net"],
+      ["工程含用地", "build"],
+      ["購車支出", "vehicles"],
+      ["聯開投資", "property"],
+      ["融資淨額", "financing"],
+      ["期末現金", "closing"],
+    ]
+      .map(([k, v]) => row(k, dollars(r[v])))
+      .join("");
+  const ids = new Set(
+    pack.services.filter((s) => s.type !== "freight").flatMap((s) => s.stops),
+  );
+  const stations = pack.stations.filter(
+    (s) => ids.has(s.id) && !b.projects.some((p) => p.id === s.id),
+  );
+  const needs = fleet(board);
+  panel.innerHTML =
+    "<h2>第 " +
+    (1 + Math.floor((b.month - 1) / 12)) +
+    " 年 · " +
+    (((b.month - 1) % 12) + 1) +
+    " 月</h2>" +
+    row("現金", dollars(b.cash)) +
+    row("借款", dollars(b.debt)) +
+    (b.cash < 0 ? "<p>現金不足，請融資或改善收支。</p>" : "") +
+    '<div id="outlook">' +
+    (current
+      ? row("預估月損益", dollars(current.net)) +
+        row(
+          "營運收支比",
+          current.cost
+            ? (((current.revenue + current.rent) / current.cost) * 100).toFixed(
+                1,
+              ) + "%"
+            : "—",
+        )
+      : "客流計算中…") +
+    '</div><button id="closeMonth" class="full" ' +
+    (!current ? "disabled" : "") +
+    '>結算本月</button><p class="muted">依目前客流推算 30 天，結算後不可復原。金額與利率均為遊戲設定。</p>' +
+    '<details><summary>月結明細與年度報表</summary><select class="full" id="monthView"><option value="-1">本月預估</option>' +
+    b.ledger
+      .map((r, i) => '<option value="' + i + '">第 ' + r.month + " 月</option>")
+      .reverse()
+      .join("") +
+    '</select><div id="statement"></div>' +
+    annual(b.ledger)
+      .reverse()
+      .map(
+        (y) =>
+          "<h3>第 " +
+          y.year +
+          " 年 · " +
+          y.months +
+          " 個月</h3>" +
+          row("總收入", dollars(y.revenue + y.rent)) +
+          row("營運成本", dollars(y.cost)) +
+          row("利息", dollars(y.interest)) +
+          row("稅前損益", dollars(y.net)) +
+          row("資本支出", dollars(y.build + y.property + y.vehicles)) +
+          row("期末現金", dollars(y.closing)),
+      )
+      .join("") +
+    "</details>" +
+    "<details><summary>銀行融資 · 年息 3%</summary>" +
+    row("剩餘額度", dollars(limit - b.debt)) +
+    '<div class="field"><input id="amount" aria-label="借還款金額（億元）" type="number" min="1" step="1" value="100"></div><div class="tools"><button id="loan">借入（億）</button><button id="repay">還本（億）</button></div><p>按月底未償本金計息，每月付息，自行還本。</p></details>' +
+    "<details><summary>車隊 · 需求／持有輛數</summary>" +
+    Object.entries(b.stock)
+      .map(([k, v]) =>
+        row(esc(pack.types[k]?.label || k), (needs[k] || 0) + " ／ " + v),
+      )
+      .join("") +
+    "<p>增班或延長編組時估算採購，減班保留餘車。</p></details>" +
+    "<details><summary>車站聯合開發 · " +
+    b.projects.length +
+    ' 案</summary><p>每案 12 億元，施工 3 個月，第 4 個月起收租。依起站運量增加住戶與就業。</p><select id="project" class="full">' +
+    stations
+      .map(
+        (s) =>
+          '<option value="' +
+          esc(s.id) +
+          '">' +
+          esc(s.display || s.name) +
+          "</option>",
+      )
+      .join("") +
+    '</select><button class="full" id="develop" ' +
+    (!stations.length ? "disabled" : "") +
+    ">投資聯開</button>" +
+    b.projects
+      .map((p) =>
+        row(
+          esc(lookup(p.id)?.name || "—"),
+          p.age < 3
+            ? "施工 " + p.age + "/3"
+            : p.residents + " 人 · " + p.jobs + " 職缺",
+        ),
+      )
+      .join("") +
+    "</details>" +
+    '<details><summary>路線日損益與工程回收期</summary><p class="muted">回收期只計新線工程及維護，不含車站、購車與融資。</p>' +
+    (stats
+      ? pack.services
+          .map((l) => {
+            const a = stats.stats[l.id];
+            return row(
+              esc(l.name),
+              fmt(a.revenue - a.cost) + " 元 · " + recovery(l, a),
+            );
+          })
+          .join("")
+      : "計算中") +
+    '</details><p id="notice" role="status"></p><button class="full" id="exitBiz">還原開局自由存檔</button>';
+  $("monthView").onchange = () => {
+    const r = b.ledger[+$("monthView").value] || current;
+    $("statement").innerHTML = r ? detail(r) : "計算中";
+  };
+  $("monthView").onchange();
+  function change(fn, settle = false) {
+    const before = structuredClone(pack);
+    try {
+      fn();
+      if (settle) log.clear();
+      else log.record(before);
+      if (settle) compute();
+      render();
+      status("財務已更新，請按儲存保留進度");
+    } catch (e) {
+      $("notice").textContent = e.message;
+      status(e.message);
+    }
+  }
+  for (const id of ["loan", "repay"])
+    $(id).onclick = () =>
+      change(() => {
+        const value = +$("amount").value;
+        if (!Number.isSafeInteger(value) || value <= 0)
+          throw Error("請輸入正整數億元");
+        borrow(b, value * unit * (id === "loan" ? 1 : -1));
+      });
+  $("develop").onclick = () => {
+    if (confirm("確認投入 12 億元？"))
+      change(() => develop(pack, $("project").value));
+  };
+  $("closeMonth").onclick = () => {
+    if (stats && confirm("結算第 " + b.month + " 月？本月編輯紀錄將封存。"))
+      change(() => closeMonth(pack, stats), true);
+  };
+  $("exitBiz").onclick = () => {
+    if (confirm("放棄本次經營變更，還原到開始經營前？")) {
+      pack = b.base;
+      log.clear();
+      changed("已還原自由建設");
+    }
+  };
+}
+
 function render() {
   const panel = $("panel");
   const opts = pack.stations
@@ -671,6 +929,7 @@ function render() {
           '<option value="' + esc(id) + '">' + esc(t.label) + "</option>",
       )
       .join("");
+  if (tab === "finance") finance(panel);
   if (tab === "demand") demandPanel(panel);
   if (tab === "dispatch") dispatchPanel(panel);
   if (tab === "routes") {
@@ -713,12 +972,16 @@ function render() {
         (i.onchange = () => {
           const n = Number(i.value);
           if (Number.isInteger(n) && n >= 2 && n <= 240) {
-            log.record(pack);
             const service = pack.services.find(
               (s) => s.id === i.dataset.service,
             );
-            service.headway = n;
-            if (service.dispatch) service.dispatch.off = n;
+            if (
+              !transact(0, () => {
+                service.headway = n;
+                if (service.dispatch) service.dispatch.off = n;
+              })
+            )
+              return;
             compute();
             render();
           } else {
@@ -771,6 +1034,7 @@ function render() {
       "<h2>遊戲設定</h2><p>" +
       esc(pack.quality) +
       '</p><p>營運數値、需求與軌道距離均為示範估算。動畫非真實時刻表。</p><button id="sandbox" class="full">從零開始（清空路線）</button><button id="restore" class="full">重設示範路網</button><button id="export" class="full">匯出存檔</button><label class="field">匯入存檔<input type="file" id="import" accept="application/json"></label>';
+    $("sandbox").disabled = $("restore").disabled = !!pack.books;
     $("sandbox").onclick = () => {
       if (confirm("清空目前路線？建議先匯出存檔。")) {
         log.clear();
@@ -824,6 +1088,19 @@ function render() {
         buildNetwork(x);
         schedule(x);
         evaluate(x, sampleTrips(x));
+        if (x.books) {
+          if (
+            !x.books.base ||
+            x.books.base.books ||
+            !Array.isArray(x.books.ledger) ||
+            !Array.isArray(x.books.projects) ||
+            !Number.isSafeInteger(x.books.cash) ||
+            !x.books.stock
+          )
+            throw Error();
+          buildNetwork(x.books.base);
+          schedule(x.books.base);
+        }
         selected = [];
         highlight = [];
         log.clear();
@@ -881,8 +1158,7 @@ function changed(msg) {
   status(msg + "，請按儲存保留變更");
 }
 function commit(cost, fn) {
-  log.record(pack);
-  fn();
+  if (!transact(cost, fn)) return;
   pack.invested = (pack.invested || 0) + cost;
   changed("已完成");
 }
@@ -1094,6 +1370,7 @@ function editor(panel) {
     button("clearDraft", "取消草稿") +
     '</div><p class="muted">累計建設 ' +
     money(pack.invested || 0) +
+    (pack.books ? " · 現金 " + dollars(pack.books.cash) : "") +
     " · 遊戲估價，拆除不退費</p>";
   for (const m of ["route", "site", "remove"])
     bind(m, () => {
@@ -1136,6 +1413,7 @@ function editor(panel) {
           name: draftName.trim() || "自訂路線",
           stops: [...selected],
           pieces: q.pieces,
+          capital: Math.round(q.cost * unit),
           distances: q.distances,
         });
         draftName = "";
@@ -1157,6 +1435,7 @@ function editor(panel) {
           id: pack.id + ":user:" + crypto.randomUUID(),
           site,
           name: siteName.trim(),
+          capital: sites[site][1] * unit,
           demand: site === "hub" ? 160 : site === "station" ? 40 : 0,
         });
         siteName = "";
@@ -1179,6 +1458,8 @@ function editor(panel) {
         )
       )
         commit(0, () => {
+          if (!removal && pack.books?.projects.some((p) => p.id === chosen))
+            throw Error("聯開車站不可拆除");
           if (removal)
             pack.services = pack.services.filter((l) => l.id !== removal);
           else pack.stations = pack.stations.filter((s) => s.id !== chosen);
