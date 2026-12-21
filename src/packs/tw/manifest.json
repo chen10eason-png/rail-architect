@@ -24,7 +24,7 @@
     "stations": "services.json",
     "tracks": "rail.txt",
     "terrain": "relief.txt",
-    "population": "pending",
+    "population": "population.json",
     "administrative": "boundary.txt",
     "roads": "road.txt",
     "rivers": "river.txt",
@@ -34,6 +34,7 @@
     "OpenStreetMap contributors / Geofabrik 2026-12-19 ODbL",
     "g0v twgeojson CC0",
     "melixyen rocptx MIT",
-    "AWS Terrain Tiles / Mapzen"
+    "AWS Terrain Tiles / Mapzen",
+    "MOI RIS ODRP019/114"
   ]
 }
