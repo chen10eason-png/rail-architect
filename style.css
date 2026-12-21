@@ -398,3 +398,22 @@ nav {
 #notice {
   color: #ffce79;
 }
+[hidden] {
+  display: none !important;
+}
+.gameGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.gameGrid strong,
+#missionBar {
+  color: #f6d28c;
+}
+#missionBar {
+  font-size: 14px;
+  background: #1c453e;
+}
+#watchLine {
+  width: 100%;
+}
