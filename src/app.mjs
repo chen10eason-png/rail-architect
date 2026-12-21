@@ -1,3 +1,5 @@
+import { missions, chapters } from "./packs/tw/missions.mjs";
+import { grade, scenario, award, unlocked, medals } from "./core/campaign.mjs";
 import {
   recovery,
   unit,
@@ -309,7 +311,16 @@ worker.onmessage = ({ data }) => {
   if (data.id !== sequence) return;
   stats = data.result;
   metrics();
+  if (tab === "play" && mission) playPanel($("panel"));
+  if (mission)
+    try {
+      saveGame();
+    } catch {
+      status("挑戰暫存失敗");
+    }
+
   if (tab === "finance") finance($("panel"));
+  refreshMission();
   if (tab === "demand") report();
   if (tab === "routes")
     document
@@ -507,6 +518,7 @@ function draw() {
   demandMap(p);
   const stations = new Map(pack.stations.map((s) => [s.id, s]));
   for (const l of pack.services) {
+    if (watchLine && watchLine !== l.id) continue;
     if (filter !== "all" && l.type !== filter) continue;
     const coords = l.stops
       .flatMap((id, i) =>
@@ -929,7 +941,9 @@ function render() {
           '<option value="' + esc(id) + '">' + esc(t.label) + "</option>",
       )
       .join("");
+  if (tab === "play") playPanel(panel);
   if (tab === "finance") finance(panel);
+  refreshMission();
   if (tab === "demand") demandPanel(panel);
   if (tab === "dispatch") dispatchPanel(panel);
   if (tab === "routes") {
@@ -992,6 +1006,21 @@ function render() {
     );
   }
   if (tab === "build") editor(panel);
+  if (tab === "build" && mission && mode === "route") {
+    const stops = initial.services.find((l) => l.id === mission.line).stops;
+    const strip = document.createElement("div");
+    strip.className = "gameGrid";
+    stops.forEach((id, i) => {
+      const b = document.createElement("button");
+      b.textContent =
+        i + 1 + " " + initial.stations.find((s) => s.id === id).name;
+      b.disabled = !lookup(id) || selected.includes(id);
+      b.onclick = () => append(id);
+      strip.append(b);
+    });
+    panel.prepend(strip);
+  }
+
   if (tab === "journey") {
     panel.innerHTML =
       '<h2>旅程試算</h2><div class="field"><label>起站</label><select id="from">' +
@@ -1468,6 +1497,259 @@ function editor(panel) {
   }
 }
 
+const prefix = "rail-architect:tw:",
+  slots = {
+    geo1: "原存檔",
+    free: "自由建設",
+    business: "經營模式",
+    retro: "既有路網改造",
+    watch: "觀賞模式",
+  };
+let slot = "geo1",
+  mission = null,
+  watchLine = "";
+function readSlot(key) {
+  try {
+    return JSON.parse(localStorage.getItem(prefix + key));
+  } catch {
+    return null;
+  }
+}
+function saveGame() {
+  if (slot === "watch") return;
+  localStorage.setItem(
+    prefix + slot,
+    JSON.stringify(mission ? { id: mission.id, pack } : pack),
+  );
+}
+function fitLine(stops) {
+  zoom = 1;
+  ox = oy = 0;
+  if (stops?.length) {
+    const p = projection(),
+      ss = stops.map(lookup),
+      xs = ss.map((s) => s.lon),
+      ys = ss.map((s) => s.lat);
+    const range = (a) => Math.max(...a) - Math.min(...a),
+      mid = (a) => (Math.max(...a) + Math.min(...a)) / 2;
+    zoom = Math.max(
+      1,
+      Math.min(
+        100,
+        (0.8 * p.w) / (range(xs) * p.scale),
+        (0.8 * p.h) / (range(ys) * p.scale),
+      ),
+    );
+    const [x, y] = projection().xy(mid(xs), mid(ys));
+    ox = p.w / 2 - x;
+    oy = p.h / 2 - y;
+  }
+  draw();
+}
+function go(t) {
+  document.querySelector('[data-tab="' + t + '"]').click();
+  $("panel").scrollTop = 0;
+}
+function switchGame(key, m = null, resume = false) {
+  try {
+    if (m && !unlocked(readSlot("stars10") || {}, m.id)) return;
+    if (
+      m &&
+      !resume &&
+      (mission || readSlot(key)) &&
+      !confirm("重新開局會取代挑戰暫存，保留最高星數。")
+    )
+      return;
+    saveGame();
+    let next = readSlot(key);
+    if (m) next = resume ? next.pack : scenario(initial, m);
+    else if (key === "watch") next = structuredClone(pack);
+    else if (!next) {
+      next = structuredClone(initial);
+      if (key === "free") next.services = [];
+      if (key === "business") {
+        const base = structuredClone(next);
+        next.books = openBooks(schedule(next));
+        next.books.base = base;
+      }
+    }
+    schedule(next);
+    pack = next;
+    comparison = null;
+    slot = key;
+    mission = m;
+    watchLine = "";
+    filter = "all";
+    chosenLine = "";
+    mode = "route";
+    kind = "surface";
+    tracks = 2;
+    share = true;
+    draftName = "";
+    resetDraft();
+    log.clear();
+    const ref = m && initial.services.find((l) => l.id === m.line);
+    draftType = ref?.type || "hsr";
+    const tool = m
+      ? ["build", "dispatch", "dispatch", "dispatch", "finance"][m.chapter]
+      : { free: "build", business: "finance", watch: "play" }[slot] || "routes";
+    for (const b of document.querySelectorAll("nav button")) {
+      const t = b.dataset.tab;
+      b.hidden =
+        t !== "play" &&
+        (slot === "watch" ||
+          (!!m && t !== tool && !(m.chapter === 3 && t === "demand")));
+    }
+    $("save").hidden = key === "watch";
+    document.querySelector(".tag").textContent = m
+      ? m.id + " · " + m.name
+      : slots[key];
+    $("focus").selectedIndex = 0;
+    compute();
+    go(tool);
+    fitLine(ref?.stops);
+    status(m ? "完成後按星數查看目標並結算" : "已切換至" + slots[key]);
+  } catch (e) {
+    status("切換失敗，請檢查儲存空間或存檔。" + e.message);
+  }
+}
+function refreshMission() {
+  const bar = $("missionBar");
+  bar.hidden = !mission;
+  if (slot === "business" && $("exitBiz")) $("exitBiz").hidden = true;
+  if (!mission) return;
+  if ($("exitBiz")) $("exitBiz").hidden = true;
+  const g = stats && grade(mission, initial, pack, board, stats);
+  bar.textContent = g
+    ? "★ " + g.stars + "/3　" + g.checks[g.stars]?.[0]
+    : "計算中…";
+  if (g?.stars === 3) bar.textContent = "★★★　達成全部目標，點此結算";
+  bar.onclick = () => go("play");
+}
+function playPanel(panel) {
+  const scores = readSlot("stars10") || {},
+    saved = readSlot("challenge10");
+  const stars = (n) => "★".repeat(n) + "☆".repeat(3 - n);
+  let html = "";
+  if (mission && stats) {
+    const g = grade(mission, initial, pack, board, stats);
+    html +=
+      "<h2>" +
+      esc(g.title) +
+      "</h2><strong>" +
+      stars(g.stars) +
+      "</strong>" +
+      g.checks
+        .map(([txt, ok]) => "<p>" + (ok ? "✓ " : "○ ") + esc(txt) + "</p>")
+        .join("") +
+      '<button id="claim" class="active" ' +
+      (g.stars ? "" : "disabled") +
+      '>結算並保留最高星數</button><p id="result" role="status"></p>';
+  }
+  if (slot === "watch")
+    html +=
+      '<h2>觀賞模式</h2><p>路網唯讀，可用地圖時鐘調整速度。</p><select id="watchLine"><option value="">全島路網</option>' +
+      pack.services
+        .map(
+          (l) =>
+            '<option value="' + esc(l.id) + '">' + esc(l.name) + "</option>",
+        )
+        .join("") +
+      "</select>";
+  html +=
+    '<h2>選擇玩法</h2><div class="gameGrid">' +
+    Object.entries(slots)
+      .map(
+        ([k, v]) =>
+          '<button data-slot="' +
+          k +
+          '" ' +
+          (k === slot ? "disabled" : "") +
+          ">" +
+          v +
+          "</button>",
+      )
+      .join("") +
+    "</div><p>自由建設保留車站，從零鋪線。經營模式須管理收支。改造模式從全島路網開始。切換時分開儲存已完成的變更，觀賞模式沿用當前路網。</p>";
+  html +=
+    "<h2>台灣挑戰 · " +
+    Object.values(scores).reduce((a, b) => a + b, 0) +
+    " / 90 ★</h2><p>依序完成目標，取得一星後結算即可解鎖下一關。挑戰共用一個暫存。</p>";
+  if (saved && !mission)
+    html += '<button id="resume">繼續第 ' + saved.id + " 關</button>";
+  chapters.forEach((name, i) => {
+    html +=
+      "<h3>" +
+      name +
+      '</h3><div class="gameGrid">' +
+      missions
+        .filter((m) => m.chapter === i)
+        .map(
+          (m) =>
+            '<button data-level="' +
+            m.id +
+            '" ' +
+            (unlocked(scores, m.id) ? "" : "disabled") +
+            ">" +
+            m.id +
+            " " +
+            m.name +
+            "<br><strong>" +
+            (unlocked(scores, m.id) ? stars(scores[m.id] || 0) : "尚未解鎖") +
+            "</strong></button>",
+        )
+        .join("") +
+      "</div>";
+  });
+  html +=
+    "<h2>成就</h2>" +
+    medals(scores)
+      .map(([n, ok]) => "<p>" + (ok ? "🏅 " : "○ ") + n + "</p>")
+      .join("");
+  panel.innerHTML = html;
+  if ($("watchLine")) {
+    $("watchLine").value = watchLine;
+    $("watchLine").onchange = (e) => {
+      watchLine = e.target.value;
+      fitLine(pack.services.find((l) => l.id === watchLine)?.stops);
+    };
+  }
+  if ($("claim"))
+    $("claim").onclick = () => {
+      try {
+        const n = grade(mission, initial, pack, board, stats).stars;
+        saveGame();
+        localStorage.setItem(
+          prefix + "stars10",
+          JSON.stringify(award(readSlot("stars10") || {}, mission.id, n)),
+        );
+        playPanel(panel);
+        $("result").textContent =
+          "已記錄 " +
+          n +
+          " 星 · " +
+          (mission.id === 30
+            ? "全島通關！"
+            : "第 " + (mission.id + 1) + " 關已開放");
+      } catch {
+        $("result").textContent = "儲存失敗，請檢查瀏覽器空間";
+      }
+    };
+  panel
+    .querySelectorAll("[data-slot]")
+    .forEach((b) => (b.onclick = () => switchGame(b.dataset.slot)));
+  panel
+    .querySelectorAll("[data-level]")
+    .forEach(
+      (b) =>
+        (b.onclick = () =>
+          switchGame("challenge10", missions[b.dataset.level - 1])),
+    );
+  if ($("resume"))
+    $("resume").onclick = () =>
+      switchGame("challenge10", missions[saved.id - 1], true);
+}
+
 let draftName = "",
   draftType = "hsr";
 document.querySelectorAll("nav button").forEach(
@@ -1484,7 +1766,7 @@ document.querySelectorAll("nav button").forEach(
 );
 $("save").onclick = () => {
   try {
-    localStorage.setItem("rail-architect:tw:geo1", JSON.stringify(pack));
+    saveGame();
     status("已儲存至本機");
   } catch {
     status("儲存失敗，請匯出存檔");
