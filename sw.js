@@ -1,5 +1,6 @@
-const key = "rail-architect-demand-8a",
+const key = "rail-architect-economy-9a",
   files = [
+    "./src/core/economy.mjs",
     "./src/core/demand.mjs",
     "./src/demand-worker.mjs",
     "./src/packs/tw/population.json",
