@@ -1,5 +1,9 @@
-const key = "rail-architect-campaign-10a",
+const key = "rail-architect-viewer-11a",
   files = [
+    "./src/viewer.mjs",
+    "./src/scene.mjs",
+    "./icon.svg",
+    "./apple.png",
     "./src/core/campaign.mjs",
     "./src/packs/tw/missions.mjs",
     "./src/core/economy.mjs",

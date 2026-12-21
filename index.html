@@ -1,6 +1,194 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#102323"><title>Rail Architect｜鐵道規劃物語</title><link rel="manifest" href="./manifest.webmanifest"><link rel="stylesheet" href="./style.css"></head><body>
-<header><div><small>RAIL ARCHITECT</small><h1>鐵道規劃物語</h1></div><div class="tag">台灣 · 開發測試版</div><button id="save">儲存</button></header><button id="missionBar" hidden></button>
-<div id="kpis"></div><div class="clockbar"><b id="clock">08:00</b><select id="rate" aria-label="模擬速度"><option value="0">暫停</option><option value="1">1×</option><option value="5">5×</option><option value="10" selected>10×</option><option value="50">50×</option><option value="100">100×</option></select><label>跳至 <input id="jump" type="time" value="08:00"></label></div>
-<main><section class="map"><canvas id="map" aria-label="鐵道路網地圖"></canvas><div class="geo"><select id="focus" aria-label="地區"><option value="120.05,24.125,1">全台與離島</option><option value="120.96,23.59,1.25">台灣本島</option><option value="121.515,25.046,19">雙北</option><option value="121.22,25,14">桃園</option><option value="120.66,24.15,17">台中</option><option value="120.22,23,14">台南</option><option value="120.31,22.63,16">高雄</option><option value="121.6,23.99,15">花蓮</option><option value="119.57,23.57,10">澎湖</option><option value="118.35,24.45,15">金門</option><option value="119.97,26.2,12">馬祖</option></select><select id="layer" aria-label="圖層"><option value="mixed">地形＋路網</option><option value="tracks">實際軌道</option><option value="plain">營運示意</option></select></div><div class="map-tools"><button id="zin">＋</button><button id="zout">－</button><button id="resetview">全台</button></div><div id="mapnote">彩線為示意 · © OpenStreetMap contributors</div></section>
-<aside><nav><button data-tab="play">遊戲</button><button data-tab="routes" class="active">路線</button><button data-tab="dispatch">調度</button><button data-tab="build">建設</button><button data-tab="demand">客流</button><button data-tab="journey">旅程</button><button data-tab="finance">財務</button><button data-tab="settings">設定</button></nav><div id="panel"></div></aside></main>
-<footer id="status" role="status">點選地圖站點查看；拖曳移動、雙指／滾輪縮放。</footer><a href="./sources.html" style="color:#adcabf;padding:6px 14px;font-size:12px">圖資來源及授權</a><script type="module" src="./src/app.mjs"></script></body></html>
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="robots" content="noindex,nofollow" />
+    <meta name="theme-color" content="#102323" />
+    <title>Rail Architect｜鐵道規劃物語</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./apple.png" />
+  </head>
+  <body>
+    <dialog id="home">
+      <div class="poster">
+        <small>RAIL ARCHITECT　 /　 TAIWAN</small>
+        <h2>鐵道規劃物語</h2>
+        <p>台灣篇　·　山海之間，鋪出自己的路</p>
+        <svg viewBox="0 0 700 310" aria-hidden="true">
+          <circle cx="524" cy="100" r="82" fill="#ffbc72" />
+          <path
+            fill="#77aca0"
+            d="M0 175 104 92 137 100 236 22 283 74 330 57 457 159 572 104 610 130 700 68V310H0"
+          />
+          <path
+            fill="#44877e"
+            d="M0 123 120 179 246 94 330 147 395 110 507 193 700 132V310H0"
+          />
+          <path
+            fill="#225962"
+            d="M0 228 91 165 210 228 330 195 488 222 575 174 700 230V310H0"
+          />
+          <path
+            stroke="#b9c6b7"
+            stroke-width="22"
+            d="M88 201v120m159-108v112m189-95v90m214-78v70"
+          />
+          <path stroke="#f2d7a6" stroke-width="16" d="M0 195 700 248" />
+          <path
+            fill="#fff8df"
+            d="M0 135 393 142Q459 143 504 181Q534 202 586 216Q608 229 561 228L0 185Z"
+          />
+          <path
+            fill="#184955"
+            d="M0 148 382 157V177L0 165ZM413 157Q454 157 491 189L414 180Z"
+          />
+          <path stroke="#f47c31" stroke-width="9" d="M0 176 545 211" />
+          <path
+            stroke="#fff8df"
+            stroke-width="5"
+            stroke-dasharray="5 24"
+            d="M0 157 384 167"
+          />
+          <path
+            fill="#103b40"
+            d="M0 230 154 291 234 273 397 310 700 261V310H0"
+          />
+        </svg>
+      </div>
+      <div class="entries">
+        <button id="continueGame">進入路網</button
+        ><button id="modes">玩法與挑戰</button
+        ><button id="tour">3D 鐵道之旅</button>
+      </div>
+    </dialog>
+    <dialog id="cinema">
+      <canvas id="world" aria-label="立體鐵道場景，拖曳切換空拍視角"></canvas>
+      <div class="cockpit"><div id="dial"></div></div>
+      <div class="viewerTop">
+        <select id="service" aria-label="觀賞路線"></select
+        ><select id="trip" aria-label="班次"></select
+        ><button id="leave">返回</button>
+      </div>
+      <div class="flight">
+        <button data-move="0,5,0">升</button
+        ><button data-move="0,0,8">前</button
+        ><button data-move="0,-5,0">降</button
+        ><button data-move="-8,0,0">左</button
+        ><button data-move="0,0,-8">後</button
+        ><button data-move="8,0,0">右</button>
+      </div>
+      <div class="console">
+        <b id="routeHud"></b> <span id="speedHud"></span
+        ><small>立體示意 · 獨立回放</small>
+        <input type="range" id="seek" step="any" aria-label="班次進度" />
+        <div class="controls">
+          <select id="camera" aria-label="視角">
+            <option value="follow">列車跟隨</option>
+            <option value="cab">駕駛室</option>
+            <option value="air">自由空拍</option>
+          </select>
+          <select id="pace" aria-label="播放速度">
+            <option value="0">暫停</option>
+            <option value="1" selected>1×</option>
+            <option value="5">5×</option>
+            <option value="20">20×</option>
+            <option value="60">60×</option>
+          </select>
+          <select id="sun" aria-label="光線">
+            <option value="auto">隨班次</option>
+            <option value="day">白天</option>
+            <option value="night">夜晚</option>
+          </select>
+          <select id="weather" aria-label="天氣">
+            <option value="clear">晴朗</option>
+            <option value="rain">下雨</option>
+            <option value="fog">起霧</option>
+          </select>
+          <button id="again">重播</button><button id="sound">開啟音效</button>
+        </div>
+      </div>
+    </dialog>
+
+    <header>
+      <button id="lobby" aria-label="首頁">
+        <img width="32" height="32" src="./icon.svg" alt="" />
+      </button>
+      <div>
+        <small>RAIL ARCHITECT</small>
+        <h1>鐵道規劃物語</h1>
+      </div>
+      <div class="tag">台灣 · 開發測試版</div>
+      <button id="save">儲存</button>
+    </header>
+    <button id="missionBar" hidden></button>
+    <div id="kpis"></div>
+    <div class="clockbar">
+      <button id="ride">3D</button><b id="clock">08:00</b
+      ><select id="rate" aria-label="模擬速度">
+        <option value="0">暫停</option>
+        <option value="1">1×</option>
+        <option value="5">5×</option>
+        <option value="10" selected>10×</option>
+        <option value="50">50×</option>
+        <option value="100">100×</option></select
+      ><label>跳至 <input id="jump" type="time" value="08:00" /></label>
+    </div>
+    <main>
+      <section class="map">
+        <canvas id="map" aria-label="鐵道路網地圖"></canvas>
+        <div class="geo">
+          <select id="focus" aria-label="地區">
+            <option value="120.05,24.125,1">全台與離島</option>
+            <option value="120.96,23.59,1.25">台灣本島</option>
+            <option value="121.515,25.046,19">雙北</option>
+            <option value="121.22,25,14">桃園</option>
+            <option value="120.66,24.15,17">台中</option>
+            <option value="120.22,23,14">台南</option>
+            <option value="120.31,22.63,16">高雄</option>
+            <option value="121.6,23.99,15">花蓮</option>
+            <option value="119.57,23.57,10">澎湖</option>
+            <option value="118.35,24.45,15">金門</option>
+            <option value="119.97,26.2,12">馬祖</option></select
+          ><select id="layer" aria-label="圖層">
+            <option value="mixed">地形＋路網</option>
+            <option value="tracks">實際軌道</option>
+            <option value="plain">營運示意</option>
+          </select>
+        </div>
+        <div class="map-tools">
+          <button id="zin">＋</button><button id="zout">－</button
+          ><button id="resetview">全台</button>
+        </div>
+        <div id="mapnote">彩線為示意 · © OpenStreetMap contributors</div>
+      </section>
+      <aside>
+        <nav>
+          <button data-tab="play">遊戲</button
+          ><button data-tab="routes" class="active">路線</button
+          ><button data-tab="dispatch">調度</button
+          ><button data-tab="build">建設</button
+          ><button data-tab="demand">客流</button
+          ><button data-tab="journey">旅程</button
+          ><button data-tab="finance">財務</button
+          ><button data-tab="settings">設定</button>
+        </nav>
+        <div id="panel"></div>
+      </aside>
+    </main>
+    <footer id="status" role="status">
+      點選地圖站點查看；拖曳移動、雙指／滾輪縮放。
+    </footer>
+    <a
+      href="./sources.html"
+      style="color: #adcabf; padding: 6px 14px; font-size: 12px"
+      >圖資來源及授權</a
+    >
+    <script type="module" src="./src/app.mjs"></script>
+  </body>
+</html>

@@ -1,3 +1,4 @@
+import { viewer } from "./viewer.mjs";
 import { missions, chapters } from "./packs/tw/missions.mjs";
 import { grade, scenario, award, unlocked, medals } from "./core/campaign.mjs";
 import {
@@ -332,6 +333,7 @@ worker.onmessage = ({ data }) => {
 };
 function compute() {
   board = schedule(pack);
+  $("ride").disabled = !pack.services.length;
   const id = ++sequence;
   worker.postMessage({
     id,
@@ -586,7 +588,7 @@ new ResizeObserver(() => {
   draw();
 }).observe(canvas);
 setInterval(() => {
-  if (!document.hidden) {
+  if (!document.hidden && !$("cinema").open && !$("home").open) {
     updateClock();
     draw();
   }
@@ -1794,3 +1796,25 @@ compute();
 render();
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("./sw.js").catch(() => {});
+
+const showViewer = viewer($("cinema"));
+function home() {
+  $("tour").disabled = !pack.services.length;
+  $("home").showModal();
+}
+for (const id of ["home", "cinema"])
+  $(id).addEventListener("close", () => {
+    lastTime = performance.now();
+  });
+$("lobby").onclick = home;
+$("continueGame").onclick = () => $("home").close();
+$("modes").onclick = () => {
+  $("home").close();
+  go("play");
+};
+$("ride").onclick = () => showViewer(board, lookup, watchLine, clock);
+$("tour").onclick = () => {
+  $("home").close();
+  $("ride").click();
+};
+home();
