@@ -1,3 +1,4 @@
+import { drawer, menu } from "./interface.mjs";
 import { viewer } from "./viewer.mjs";
 import { missions, chapters } from "./packs/tw/missions.mjs";
 import { grade, scenario, award, unlocked, medals } from "./core/campaign.mjs";
@@ -63,6 +64,9 @@ const canvas = $("map"),
 let moved = false;
 function status(t) {
   $("status").textContent = t;
+  $("status").classList.add("show");
+  clearTimeout(status.timer);
+  status.timer = setTimeout(() => $("status").classList.remove("show"), 3500);
 }
 let clock = 480,
   rate = 10,
@@ -475,6 +479,7 @@ function demandMap(p) {
       dot(s.lon, s.lat, stats.parts[periodView].stations[s.id]?.[heat]);
 }
 function metrics() {
+  $("overview").textContent = pack.books ? dollars(pack.books.cash) : "統計";
   $("kpis").innerHTML = [
     ["每日模擬運量", fmt(stats.served) + " 人"],
     ["無路線或滿載", fmt(stats.unserved) + " 人"],
@@ -551,6 +556,7 @@ function draw() {
       .filter((l) => filter === "all" || l.type === filter)
       .flatMap((l) => l.stops),
   );
+  const labels = [];
   for (const s of pack.stations) {
     if (!active.has(s.id) && !selected.includes(s.id) && filter !== "all")
       continue;
@@ -558,7 +564,7 @@ function draw() {
     if (x < 0 || x > p.w || y < 0 || y > p.h) continue;
     const hi = selected.includes(s.id) || highlight.includes(s.id);
     if (
-      !building &&
+      (!building || zoom < 2) &&
       !s.site &&
       !hi &&
       zoom < 3 &&
@@ -571,18 +577,53 @@ function draw() {
     ctx.fillStyle = s.site ? "#ffc668" : hi ? "#ffe58a" : "#e4f3e7";
     ctx.fill();
     if (s.site || hi || zoom > 10 || s.demand >= 150) {
-      ctx.font = "11px system-ui";
+      ctx.font = "600 13px system-ui";
       ctx.fillStyle = "#f1f6e9";
       ctx.shadowColor = "#102323";
       ctx.shadowBlur = 3;
-      ctx.fillText(s.display || s.name, x + 5, y - 5);
+      const name = s.display || s.name,
+        width = ctx.measureText(name).width,
+        tx = Math.min(x + 5, p.w - width - 6);
+      if (
+        hi ||
+        !labels.some(
+          ([left, right, yy]) =>
+            Math.abs(y - yy) < 16 && left < tx + width + 4 && right > tx - 4,
+        )
+      ) {
+        ctx.fillText(name, tx, y - 5);
+        labels.push([tx, tx + width, y]);
+      }
       ctx.shadowBlur = 0;
     }
   }
   if (building) overlay(p);
 }
+let lastScale = 0,
+  mainland = true;
+function centerIsland() {
+  const p = projection();
+  zoom = Math.max(
+    0.7,
+    Math.min((p.w - 55) / 2.25, (p.h - 80) / 3.65) / (p.scale / zoom),
+  );
+  ox = oy = 0;
+  const [x, y] = projection().xy(120.95, 23.62);
+  ox = p.w / 2 - x - 10;
+  oy = p.h / 2 - y + 17;
+  $("focus").selectedIndex = 1;
+}
+$("dismiss").onclick = () => ($("stationCard").hidden = true);
+
 new ResizeObserver(() => {
   const d = devicePixelRatio || 1;
+  const scale = projection().scale / zoom;
+  if (lastScale && scale) {
+    ox *= scale / lastScale;
+    oy *= scale / lastScale;
+  }
+  if (mainland) centerIsland();
+  lastScale = scale;
   canvas.width = canvas.clientWidth * d;
   canvas.height = canvas.clientHeight * d;
   draw();
@@ -594,6 +635,7 @@ setInterval(() => {
   }
 }, 100);
 function z(f, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+  mainland = false;
   const old = zoom;
   zoom = Math.max(0.7, Math.min(120, zoom * f));
   const r = zoom / old;
@@ -604,6 +646,7 @@ function z(f, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
 $("zin").onclick = () => z(1.5);
 $("zout").onclick = () => z(1 / 1.5);
 $("resetview").onclick = () => {
+  mainland = false;
   zoom = 1;
   ox = oy = 0;
   $("focus").selectedIndex = 0;
@@ -618,6 +661,7 @@ canvas.addEventListener(
   { passive: false },
 );
 canvas.onpointerdown = (e) => {
+  $("stationCard").hidden = true;
   canvas.setPointerCapture(e.pointerId);
   if (!pointers.size) moved = false;
   pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
@@ -654,6 +698,7 @@ canvas.onpointermove = (e) => {
         (b[1] + c[1]) / 2,
       );
   } else {
+    mainland = false;
     ox += b[0] - a[0];
     oy += b[1] - a[1];
     if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1) moved = true;
@@ -692,7 +737,16 @@ canvas.onpointerup = (e) => {
   if (building) {
     const [lon, lat] = p.inverse(e.offsetX, e.offsetY);
     editTap(best, { lon, lat });
-  } else if (best) status(best.display || best.name);
+  } else if (best) {
+    const lines = pack.services.filter(
+      (l) => l.stops.includes(best.id) && (!watchLine || l.id === watchLine),
+    );
+    $("stationCard").hidden = false;
+    $("stationTitle").textContent = best.display || best.name;
+    $("stationLines").textContent = lines.length
+      ? lines.map((l) => l.name).join(" · ")
+      : "目前無停靠路線";
+  }
   draw();
 };
 const dollars = (v) =>
@@ -977,6 +1031,27 @@ function render() {
             '" style="width:64px"> 分</label></div></div>',
         )
         .join("");
+    panel.querySelectorAll(".route").forEach((card) => {
+      const id = card.querySelector("[data-service]").dataset.service;
+      const line = pack.services.find((l) => l.id === id);
+      const locate = document.createElement("button");
+      locate.textContent = "地圖定位";
+      locate.onclick = () => {
+        size(0);
+        lastScale = projection().scale / zoom;
+        fitLine(line.stops);
+      };
+      const edit = document.createElement("button");
+      edit.textContent = "調整班表";
+      edit.onclick = () => {
+        chosenLine = id;
+        go("dispatch");
+      };
+      const bar = document.createElement("div");
+      bar.className = "lineActions";
+      bar.append(locate, edit);
+      card.append(bar);
+    });
     $("filter").value = filter;
     $("filter").onchange = (e) => {
       filter = e.target.value;
@@ -1145,6 +1220,49 @@ function render() {
       }
     };
   }
+  if (tab === "demand" && !mission)
+    panel.insertAdjacentHTML(
+      "afterbegin",
+      '<div class="shortcuts"><button data-tool="finance">財務管理</button><button data-tool="journey">旅程試算</button></div>',
+    );
+  if (tab === "build" && !mission && mode === "route") {
+    const picker = document.createElement("div");
+    picker.className = "picker";
+    picker.innerHTML =
+      '<input type="search" id="stationSearch" aria-label="搜尋站名" placeholder="輸入站名，加入路線"><div id="matches"></div>';
+    panel.prepend(picker);
+    $("stationSearch").oninput = (e) => {
+      const term = e.target.value.trim().replaceAll("台", "臺");
+      const list = $("matches");
+      list.replaceChildren();
+      if (!term) return;
+      const results = pack.stations
+        .filter(
+          (s) =>
+            !["yard", "shop"].includes(s.site) &&
+            (s.name + " " + (s.display || ""))
+              .replaceAll("台", "臺")
+              .includes(term),
+        )
+        .slice(0, 8);
+      if (!results.length) list.textContent = "查無車站，請換個關鍵字";
+      for (const s of results) {
+        const b = document.createElement("button");
+        b.textContent = "+ " + (s.display || s.name);
+        b.onclick = () => {
+          append(s.id);
+          fitLine(selected);
+          $("panel").scrollTop = 0;
+        };
+        list.append(b);
+      }
+    };
+  }
+  if (tab === "build" && !mission && !selected.length && mode === "route")
+    panel.insertAdjacentHTML(
+      "afterbegin",
+      '<p class="hint">點選地圖或搜尋站名，選滿兩站即可試算。</p>',
+    );
   draw();
 }
 const log = history();
@@ -1523,8 +1641,15 @@ function saveGame() {
     prefix + slot,
     JSON.stringify(mission ? { id: mission.id, pack } : pack),
   );
+  writePref("last12", slot);
 }
 function fitLine(stops) {
+  mainland = !stops?.length;
+  if (mainland) {
+    centerIsland();
+    draw();
+    return;
+  }
   zoom = 1;
   ox = oy = 0;
   if (stops?.length) {
@@ -1552,6 +1677,13 @@ function go(t) {
   document.querySelector('[data-tab="' + t + '"]').click();
   $("panel").scrollTop = 0;
 }
+function writePref(k, v) {
+  try {
+    localStorage.setItem(prefix + k, JSON.stringify(v));
+  } catch {
+    status("儲存空間不足");
+  }
+}
 function switchGame(key, m = null, resume = false) {
   try {
     if (m && !unlocked(readSlot("stars10") || {}, m.id)) return;
@@ -1562,7 +1694,7 @@ function switchGame(key, m = null, resume = false) {
       !confirm("重新開局會取代挑戰暫存，保留最高星數。")
     )
       return;
-    saveGame();
+    if (!fresh) saveGame();
     let next = readSlot(key);
     if (m) next = resume ? next.pack : scenario(initial, m);
     else if (key === "watch") next = structuredClone(pack);
@@ -1603,15 +1735,27 @@ function switchGame(key, m = null, resume = false) {
           (!!m && t !== tool && !(m.chapter === 3 && t === "demand")));
     }
     $("save").hidden = key === "watch";
+    $("stationCard").hidden = true;
+    document.body.classList.remove("showStats");
+    document.body.dataset.context = m ? "mission" : key;
+    $("home").close();
+    fresh = false;
+
     document.querySelector(".tag").textContent = m
       ? m.id + " · " + m.name
       : slots[key];
     $("focus").selectedIndex = 0;
     compute();
     go(tool);
+    lastScale = projection().scale / zoom;
     fitLine(ref?.stops);
-    status(m ? "完成後按星數查看目標並結算" : "已切換至" + slots[key]);
+    try {
+      saveGame();
+    } catch {
+      status("已開啟，但儲存空間不足，進度尚未保存。");
+    }
   } catch (e) {
+    $("home").close();
     status("切換失敗，請檢查儲存空間或存檔。" + e.message);
   }
 }
@@ -1629,8 +1773,6 @@ function refreshMission() {
   bar.onclick = () => go("play");
 }
 function playPanel(panel) {
-  const scores = readSlot("stars10") || {},
-    saved = readSlot("challenge10");
   const stars = (n) => "★".repeat(n) + "☆".repeat(3 - n);
   let html = "";
   if (mission && stats) {
@@ -1659,55 +1801,14 @@ function playPanel(panel) {
         .join("") +
       "</select>";
   html +=
-    '<h2>選擇玩法</h2><div class="gameGrid">' +
-    Object.entries(slots)
-      .map(
-        ([k, v]) =>
-          '<button data-slot="' +
-          k +
-          '" ' +
-          (k === slot ? "disabled" : "") +
-          ">" +
-          v +
-          "</button>",
-      )
-      .join("") +
-    "</div><p>自由建設保留車站，從零鋪線。經營模式須管理收支。改造模式從全島路網開始。切換時分開儲存已完成的變更，觀賞模式沿用當前路網。</p>";
-  html +=
-    "<h2>台灣挑戰 · " +
-    Object.values(scores).reduce((a, b) => a + b, 0) +
-    " / 90 ★</h2><p>依序完成目標，取得一星後結算即可解鎖下一關。挑戰共用一個暫存。</p>";
-  if (saved && !mission)
-    html += '<button id="resume">繼續第 ' + saved.id + " 關</button>";
-  chapters.forEach((name, i) => {
+    '<div class="shortcuts"><button data-screen="modes">切換玩法</button><button data-screen="challenges">台灣挑戰</button><button data-screen="learn">遊戲教學</button><button data-screen="preferences">遊戲設定</button>';
+  if (!mission && slot !== "watch")
     html +=
-      "<h3>" +
-      name +
-      '</h3><div class="gameGrid">' +
-      missions
-        .filter((m) => m.chapter === i)
-        .map(
-          (m) =>
-            '<button data-level="' +
-            m.id +
-            '" ' +
-            (unlocked(scores, m.id) ? "" : "disabled") +
-            ">" +
-            m.id +
-            " " +
-            m.name +
-            "<br><strong>" +
-            (unlocked(scores, m.id) ? stars(scores[m.id] || 0) : "尚未解鎖") +
-            "</strong></button>",
-        )
-        .join("") +
-      "</div>";
-  });
+      '<button data-tool="finance">財務管理</button><button data-tool="journey">旅程試算</button><button data-tool="settings">存檔管理</button>';
   html +=
-    "<h2>成就</h2>" +
-    medals(scores)
-      .map(([n, ok]) => "<p>" + (ok ? "🏅 " : "○ ") + n + "</p>")
-      .join("");
+    '</div><div class="field"><label>模擬時間<input id="timeInput" type="time" value="' +
+    hh(clock) +
+    '"></label></div><a href="./sources.html">圖資來源及授權</a>';
   panel.innerHTML = html;
   if ($("watchLine")) {
     $("watchLine").value = watchLine;
@@ -1737,32 +1838,61 @@ function playPanel(panel) {
         $("result").textContent = "儲存失敗，請檢查瀏覽器空間";
       }
     };
-  panel
-    .querySelectorAll("[data-slot]")
-    .forEach((b) => (b.onclick = () => switchGame(b.dataset.slot)));
-  panel
-    .querySelectorAll("[data-level]")
-    .forEach(
-      (b) =>
-        (b.onclick = () =>
-          switchGame("challenge10", missions[b.dataset.level - 1])),
-    );
-  if ($("resume"))
-    $("resume").onclick = () =>
-      switchGame("challenge10", missions[saved.id - 1], true);
+  $("timeInput").onchange = (e) => {
+    $("jump").value = e.target.value;
+    $("jump").dispatchEvent(new Event("change"));
+  };
 }
 
 let draftName = "",
   draftType = "hsr";
+const size = drawer();
+let fresh = true;
+const titles = {
+  routes: "路線管理",
+  build: "路線建設",
+  dispatch: "班表調度",
+  demand: "客流與營運",
+  finance: "財務管理",
+  settings: "存檔管理",
+  journey: "旅程試算",
+  play: "更多功能",
+};
 document.querySelectorAll("nav button").forEach(
   (b) =>
-    (b.onclick = () => {
+    (b.onclick = (e) => {
+      if (b.hidden) return;
+      if (
+        e.isTrusted &&
+        tab === b.dataset.tab &&
+        document.body.dataset.sheet !== "0"
+      ) {
+        size(0);
+        return;
+      }
+      $("stationCard").hidden = true;
+      const same = tab === b.dataset.tab;
       tab = b.dataset.tab;
+      size(
+        ["finance", "journey", "settings"].includes(tab) &&
+          innerWidth < 760 &&
+          innerHeight > innerWidth
+          ? 2
+          : 1,
+      );
+      $("paneTitle").textContent =
+        tab === "play" && mission ? "挑戰目標" : titles[tab];
+      if (same && e.isTrusted) return;
+      $("panel").scrollTop = 0;
       if (tab === "build") filter = "all";
       building = tab === "build";
       document
         .querySelectorAll("nav button")
         .forEach((x) => x.classList.toggle("active", x === b));
+      if ((tab === "finance" && !mission) || tab === "journey")
+        document.querySelector('[data-tab="demand"]').classList.add("active");
+      if (tab === "settings")
+        document.querySelector('[data-tab="play"]').classList.add("active");
       render();
     }),
 );
@@ -1776,6 +1906,12 @@ $("save").onclick = () => {
 };
 $("focus").onchange = (e) => {
   const [lon, lat, k] = e.target.value.split(",").map(Number);
+  mainland = e.target.selectedIndex === 1;
+  if (mainland) {
+    centerIsland();
+    draw();
+    return;
+  }
   zoom = k;
   ox = oy = 0;
   const p = projection(),
@@ -1798,21 +1934,64 @@ if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 
 const showViewer = viewer($("cinema"));
+function enter(key, m, resume) {
+  if (key === slot && (!m || (resume && mission?.id === m.id))) {
+    $("home").close();
+    fresh = false;
+    return;
+  }
+  switchGame(key, m, resume);
+}
+const openScreen = menu({
+  read: readSlot,
+  write: writePref,
+  enter,
+  missions,
+  chapters,
+  medals,
+  unlocked,
+  launch: (t) => {
+    if (document.querySelector('[data-tab="' + t + '"]').hidden) {
+      openScreen("modes");
+      return;
+    }
+    $("home").close();
+    fresh = false;
+    go(t);
+  },
+});
+$("panel").addEventListener("click", (e) => {
+  const d = e.target.closest("button")?.dataset;
+  if (d?.screen) openScreen(d.screen);
+  if (d?.tool) go(d.tool);
+});
+$("overview").onclick = () => document.body.classList.toggle("showStats");
+
 function home() {
+  $("continueGame").lastChild.textContent =
+    fresh && !readSlot("last12") && !readSlot("geo1")
+      ? "進入台灣路網"
+      : "繼續遊戲";
   $("tour").disabled = !pack.services.length;
-  $("home").showModal();
+  openScreen("front");
 }
 for (const id of ["home", "cinema"])
   $(id).addEventListener("close", () => {
     lastTime = performance.now();
+    if (id === "home") fresh = false;
   });
 $("lobby").onclick = home;
-$("continueGame").onclick = () => $("home").close();
-$("modes").onclick = () => {
+$("continueGame").onclick = () => {
+  const key = fresh && readSlot("last12");
+  if (key === "challenge10" && readSlot(key)?.id)
+    return enter(key, missions[readSlot(key).id - 1], true);
+  if (key && Object.hasOwn(slots, key) && readSlot(key)) return enter(key);
   $("home").close();
-  go("play");
 };
-$("ride").onclick = () => showViewer(board, lookup, watchLine, clock);
+$("ride").onclick = () => {
+  showViewer(board, lookup, watchLine, clock);
+  if (readSlot("sounds") === "on") $("sound").click();
+};
 $("tour").onclick = () => {
   $("home").close();
   $("ride").click();

@@ -1,5 +1,7 @@
-const key = "rail-architect-tw-release-11b",
+const key = "rail-architect-tw-interface-12a",
   files = [
+    "./src/interface.mjs",
+    "./interface.css",
     "./src/viewer.mjs",
     "./src/scene.mjs",
     "./icon.svg",

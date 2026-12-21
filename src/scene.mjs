@@ -143,7 +143,7 @@ export function renderer(canvas) {
   }
   function draw({ z, leg, legs, plan, cam, night, weather, time }) {
     n = 0;
-    const d = Math.min(1.5, devicePixelRatio),
+    const d = Math.min(Number(canvas.dataset.quality)||1.5, devicePixelRatio),
       w = Math.round(canvas.clientWidth * d),
       h = Math.round(canvas.clientHeight * d);
     if (!w || !h) return;
