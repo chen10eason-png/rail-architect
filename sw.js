@@ -1,4 +1,4 @@
-const key = "rail-architect-viewer-11a",
+const key = "rail-architect-tw-release-11b",
   files = [
     "./src/viewer.mjs",
     "./src/scene.mjs",
